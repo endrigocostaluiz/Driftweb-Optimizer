@@ -54,10 +54,8 @@ jobs:
           $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  Driftweb Optimizer.exe" | Out-File -FilePath "dist\SHA256SUMS.txt" -Encoding utf8
 
-      - name: Publish GitHub Release
+      - name: Generate release notes
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "${{ inputs.tag }}" }
           if (-not $tag) { $tag = "v2.4.0" }
@@ -79,12 +77,13 @@ jobs:
           ) -join "`n"
           $notes | Out-File -FilePath "dist\release-notes.md" -Encoding utf8
 
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag "dist\Driftweb Optimizer.exe" "dist\SHA256SUMS.txt" --clobber
-            gh release edit $tag --notes-file "dist\release-notes.md"
-          } else {
-            gh release create $tag "dist\Driftweb Optimizer.exe" "dist\SHA256SUMS.txt" `
-              --title "Driftweb Optimizer $tag" `
-              --notes-file "dist\release-notes.md"
-          }
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Driftweb Optimizer ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          body_path: dist/release-notes.md
+          files: |
+            dist/Driftweb Optimizer.exe
+            dist/SHA256SUMS.txt
+          token: ${{ github.token }}
