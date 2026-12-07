@@ -65,6 +65,20 @@ def parse_cli_percent(line: str) -> float | None:
     return max(0.0, min(100.0, val))
 
 
+def classify_log_level(line: str) -> str:
+    """Classify console log line tone without false positives on module headers."""
+    if line.startswith("---"):
+        return "accent"
+    lower = line.lower()
+    if "nenhum erro" in lower or "0 erro" in lower:
+        return "success"
+    if "erro" in lower or "falh" in lower or "negado" in lower:
+        return "error"
+    if "conclu" in lower or "liberados" in lower or "sucesso" in lower:
+        return "success"
+    return "info"
+
+
 class OptimizerController:
     """Coordinates scans, toggles, presets, execution, and SSE event broadcasting."""
 
@@ -673,15 +687,7 @@ class OptimizerController:
         def on_log(line: str) -> None:
             if line != run_ctx.get("last_line"):
                 run_ctx["last_line"] = line
-                lower = line.lower()
-                lvl = "info"
-                if "erro" in lower or "falh" in lower or "negado" in lower:
-                    lvl = "error"
-                elif "conclu" in lower or "liberados" in lower or "sucesso" in lower:
-                    lvl = "success"
-                elif line.startswith("---"):
-                    lvl = "accent"
-                self._append_log(line, level=lvl)
+                self._append_log(line, level=classify_log_level(line))
 
             cli_pct = (
                 None if line.startswith(_INTERNAL_LOG_PREFIXES) else parse_cli_percent(line)

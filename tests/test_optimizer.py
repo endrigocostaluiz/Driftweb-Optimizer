@@ -19,7 +19,7 @@ import winreg
 
 from optimizer.app import find_app_browser, maybe_elevate_on_startup
 from optimizer.config import AppConfig, ConfigStore
-from optimizer.controller import OptimizerController, parse_cli_percent
+from optimizer.controller import OptimizerController, classify_log_level, parse_cli_percent
 from optimizer.models import OptimizationTask, ScanMetrics, TaskCategory, TaskResult, TaskStatus
 from optimizer.registry_cleaner import (
     RegistryCleaner,
@@ -472,6 +472,28 @@ class TestControllerAndServer(unittest.TestCase):
         self.assertEqual(parse_cli_percent("0%"), 0.0)
         self.assertEqual(parse_cli_percent("100.0%"), 100.0)
         self.assertIsNone(parse_cli_percent("Executando ipconfig /flushdns"))
+
+    def test_classify_log_level_no_false_positive_headers(self) -> None:
+        self.assertEqual(
+            classify_log_level("--- [5/6] Relatórios de Erro e Dumps ---"),
+            "accent",
+        )
+        self.assertEqual(
+            classify_log_level("--- [13/13] Limpar Erros do Registro (Seguro) ---"),
+            "accent",
+        )
+        self.assertEqual(
+            classify_log_level("Nenhum erro órfão encontrado no registro."),
+            "success",
+        )
+        self.assertEqual(
+            classify_log_level("Falha ao gerar backup .reg; limpeza abortada por segurança."),
+            "error",
+        )
+        self.assertEqual(
+            classify_log_level("Liberados 10 MB (5 arquivos removidos, 0 em uso)."),
+            "success",
+        )
 
     def test_run_command_streaming_utf16le_sfc_format(self) -> None:
         child_code = (
