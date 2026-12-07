@@ -44,6 +44,9 @@
     hasScannedOnce: false,
     displayedScore: 0,
     liveScanTotals: null,
+    activeTask: null,
+    heartbeatTimer: null,
+    update: null,
   };
 
   const el = {
@@ -79,6 +82,12 @@
     insightBanner: document.getElementById("insightBanner"),
     insightIcon: document.getElementById("insightIcon"),
     insightText: document.getElementById("insightText"),
+    updateBanner: document.getElementById("updateBanner"),
+    updateText: document.getElementById("updateText"),
+    updateProgressWrap: document.getElementById("updateProgressWrap"),
+    updateProgressFill: document.getElementById("updateProgressFill"),
+    updateProgressPct: document.getElementById("updateProgressPct"),
+    updateLinkBtn: document.getElementById("updateLinkBtn"),
     modulesList: document.getElementById("modulesList"),
     globalProgress: document.getElementById("globalProgress"),
     progressPct: document.getElementById("progressPct"),
@@ -87,6 +96,12 @@
     btnToggleConsole: document.getElementById("btnToggleConsole"),
     consoleCount: document.getElementById("consoleCount"),
     consoleDrawer: document.getElementById("consoleDrawer"),
+    consoleTaskStrip: document.getElementById("consoleTaskStrip"),
+    consoleTaskTitle: document.getElementById("consoleTaskTitle"),
+    consoleTaskMeta: document.getElementById("consoleTaskMeta"),
+    btnSkipTask: document.getElementById("btnSkipTask"),
+    consoleTaskProgress: document.getElementById("consoleTaskProgress"),
+    consoleTaskPct: document.getElementById("consoleTaskPct"),
     consoleOutput: document.getElementById("consoleOutput"),
     btnCopyLog: document.getElementById("btnCopyLog"),
     btnClearLog: document.getElementById("btnClearLog"),
@@ -153,11 +168,101 @@
     requestAnimationFrame(step);
   }
 
+  function formatElapsed(totalSeconds) {
+    const secs = Math.max(0, Math.floor(totalSeconds));
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = secs % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }
+
+  function updateActiveTaskMeta() {
+    const act = state.activeTask;
+    if (!act || state.busyMode !== "running" || !el.consoleTaskMeta) return;
+    const nowSec = Date.now() / 1000;
+    const elapsed = act.started_at ? formatElapsed(nowSec - act.started_at) : "00:00";
+    const silentSec = act.last_output_at ? Math.max(0, Math.floor(nowSec - act.last_output_at)) : 0;
+    el.consoleTaskMeta.textContent = `Decorrido ${elapsed} • Última saída há ${silentSec}s`;
+    el.consoleTaskMeta.classList.toggle("is-stale", silentSec >= 30);
+  }
+
+  function renderActiveTaskUI() {
+    if (!el.consoleTaskStrip) return;
+    const act = state.activeTask;
+    if (!act || state.busyMode !== "running") {
+      el.consoleTaskStrip.hidden = true;
+      return;
+    }
+    el.consoleTaskStrip.hidden = false;
+    if (el.btnSkipTask && el.btnSkipTask.dataset.skippingFor !== act.id) {
+      el.btnSkipTask.disabled = false;
+      el.btnSkipTask.textContent = "Pular etapa";
+      delete el.btnSkipTask.dataset.skippingFor;
+    }
+    const prefix = act.idx && act.total ? `[${act.idx}/${act.total}] ` : "";
+    el.consoleTaskTitle.textContent = `${prefix}${act.title || act.id}`;
+    const hasNum = typeof act.progress === "number";
+    const pct = hasNum ? Math.max(0, Math.min(100, act.progress)) : 0;
+    el.consoleTaskProgress.classList.toggle("is-indeterminate", !hasNum);
+    el.consoleTaskProgress.style.width = hasNum ? `${Math.max(4, pct)}%` : "";
+    el.consoleTaskPct.textContent = hasNum ? `${Math.round(pct)}%` : "Em andamento";
+    updateActiveTaskMeta();
+
+    const cardFill = document.querySelector(`[data-card-fill-for="${act.id}"]`);
+    const cardLabel = document.querySelector(`[data-card-pct-for="${act.id}"]`);
+    if (cardFill && cardLabel) {
+      cardFill.classList.toggle("is-indeterminate", !hasNum);
+      cardFill.style.width = hasNum ? `${Math.max(4, pct)}%` : "";
+      cardLabel.textContent = hasNum ? `${Math.round(pct)}%` : "Executando...";
+    }
+  }
+
+  function syncActiveTaskTicker() {
+    if (state.busyMode === "running" && state.activeTask) {
+      if (!state.heartbeatTimer) {
+        state.heartbeatTimer = setInterval(updateActiveTaskMeta, 1000);
+      }
+    } else if (state.heartbeatTimer) {
+      clearInterval(state.heartbeatTimer);
+      state.heartbeatTimer = null;
+    }
+  }
+
+  function renderUpdateBanner(upd) {
+    state.update = upd || state.update;
+    if (!el.updateBanner || !state.update) return;
+    const stage = state.update.stage || "idle";
+    if (!["available", "downloading", "restarting"].includes(stage)) {
+      el.updateBanner.hidden = true;
+      return;
+    }
+    el.updateBanner.hidden = false;
+    el.updateText.textContent = state.update.message || `Atualização v${state.update.version}`;
+
+    const showProg = stage === "downloading" || stage === "restarting";
+    el.updateProgressWrap.hidden = !showProg;
+    if (showProg) {
+      const pct = Math.max(0, Math.min(100, Number(state.update.progress) || 0));
+      el.updateProgressFill.style.width = `${pct}%`;
+      el.updateProgressPct.textContent = `${Math.round(pct)}%`;
+    }
+
+    const showLink = stage === "available" && Boolean(state.update.url);
+    el.updateLinkBtn.hidden = !showLink;
+    if (showLink) {
+      el.updateLinkBtn.href = state.update.url;
+    }
+  }
+
   function renderAll() {
     renderHeaderAndBusy();
     renderTelemetry();
     renderInsight();
+    renderUpdateBanner(state.update);
     renderModules();
+    renderActiveTaskUI();
+    syncActiveTaskTicker();
     renderLogs();
     requestAnimationFrame(positionTabGlider);
   }
@@ -374,6 +479,15 @@
             <code class="cmd-chip">${escapeHtml(t.command_hint)}</code>
             <span class="metric-chip ${metric.cls}" data-metric-for="${t.id}">${escapeHtml(metric.text)}</span>
           </div>
+          ${
+            t.status_key === "running"
+              ? (() => {
+                  const hasNum = typeof t.progress === "number";
+                  const pct = hasNum ? Math.max(0, Math.min(100, t.progress)) : 0;
+                  return `<div class="card-progress" data-card-progress-for="${t.id}"><div class="card-progress-rail"><div class="card-progress-fill ${hasNum ? "" : "is-indeterminate"}" data-card-fill-for="${t.id}" style="${hasNum ? `width:${Math.max(4, pct)}%` : ""}"></div></div><span class="card-progress-label" data-card-pct-for="${t.id}">${hasNum ? `${Math.round(pct)}%` : "Executando..."}</span></div>`;
+                })()
+              : ""
+          }
         </div>
         <div class="module-controls">
           <label class="switch-wrap ${t.enabled ? "is-on" : ""}">
@@ -642,6 +756,18 @@
   el.btnRun.addEventListener("click", handleRunClick);
   el.btnElevate.addEventListener("click", triggerElevate);
   el.btnToggleConsole.addEventListener("click", () => setConsoleOpen(!state.consoleOpen));
+  if (el.btnSkipTask) {
+    el.btnSkipTask.addEventListener("click", () => {
+      if (!state.activeTask) return;
+      el.btnSkipTask.disabled = true;
+      el.btnSkipTask.textContent = "Pulando...";
+      el.btnSkipTask.dataset.skippingFor = state.activeTask.id;
+      api("/api/skip", "POST").catch(() => {
+        el.btnSkipTask.disabled = false;
+        el.btnSkipTask.textContent = "Pular etapa";
+      });
+    });
+  }
   el.btnClearLog.addEventListener("click", () => api("/api/logs/clear", "POST").catch(() => {}));
   el.btnCopyLog.addEventListener("click", () => {
     const txt = state.logs.map((l) => `[${l.time}] ${l.text}`).join("\n");
@@ -693,6 +819,7 @@
       if (data.busy_mode) state.busyMode = data.busy_mode;
       if (typeof data.progress === "number") state.progress = data.progress;
       if (data.status_message) state.statusMessage = data.status_message;
+      if ("active_task" in data) state.activeTask = data.active_task;
       if (data.task_statuses) {
         state.tasks.forEach((t) => {
           const st = data.task_statuses[t.id];
@@ -700,6 +827,7 @@
             t.status = st.status;
             t.status_key = st.status_key;
             t.detail = st.detail || "";
+            t.progress = typeof st.progress === "number" ? st.progress : null;
             t.live_progress = "";
           }
         });
@@ -707,6 +835,8 @@
       renderHeaderAndBusy();
       renderTelemetry();
       renderModules();
+      renderActiveTaskUI();
+      syncActiveTaskTicker();
     });
 
     es.addEventListener("toggles", (ev) => {
@@ -807,14 +937,28 @@
     es.addEventListener("task_start", (ev) => {
       const data = JSON.parse(ev.data);
       const task = state.tasks.find((t) => t.id === data.task_id);
+      const taskProg = typeof data.task_progress === "number" ? data.task_progress : null;
       if (task) {
         task.status = data.status;
         task.status_key = data.status_key;
         task.detail = "";
+        task.progress = taskProg;
       }
+      state.activeTask = {
+        id: data.task_id,
+        title: data.title || (task ? task.title : data.task_id),
+        idx: data.idx || 1,
+        total: data.total || 1,
+        progress: taskProg,
+        started_at: typeof data.started_at === "number" ? data.started_at : Date.now() / 1000,
+        last_output_at: typeof data.last_output_at === "number" ? data.last_output_at : Date.now() / 1000,
+      };
+      if (typeof data.progress === "number") state.progress = data.progress;
       if (data.status_message) state.statusMessage = data.status_message;
       renderHeaderAndBusy();
       renderModules();
+      renderActiveTaskUI();
+      syncActiveTaskTicker();
     });
 
     es.addEventListener("task_done", (ev) => {
@@ -824,16 +968,25 @@
         task.status = data.status;
         task.status_key = data.status_key;
         task.detail = data.detail || "";
+        if (typeof data.task_progress === "number") {
+          task.progress = data.task_progress;
+        }
+      }
+      if (state.activeTask && state.activeTask.id === data.task_id) {
+        state.activeTask = null;
       }
       if (typeof data.progress === "number") state.progress = data.progress;
       renderHeaderAndBusy();
       renderModules();
+      renderActiveTaskUI();
+      syncActiveTaskTicker();
     });
 
     es.addEventListener("run_done", (ev) => {
       const data = JSON.parse(ev.data);
       state.busyMode = "idle";
       state.progress = 100;
+      state.activeTask = null;
       state.statusMessage = data.status_message || state.statusMessage;
       state.lastCleanAt = data.last_clean_at || state.lastCleanAt;
       state.lastFreedFmt = data.last_freed_fmt || state.lastFreedFmt;
@@ -864,7 +1017,13 @@
       }
     });
 
-    es.addEventListener("log", (ev) => appendLogEntry(JSON.parse(ev.data)));
+    es.addEventListener("log", (ev) => {
+      appendLogEntry(JSON.parse(ev.data));
+      if (state.activeTask) {
+        state.activeTask.last_output_at = Date.now() / 1000;
+        updateActiveTaskMeta();
+      }
+    });
 
     es.addEventListener("logs_cleared", () => {
       state.logs = [];
@@ -884,6 +1043,29 @@
       if (typeof data.progress === "number") {
         applyLiveProgress(data.progress);
       }
+      if (data.task_id && typeof data.task_progress === "number") {
+        const task = state.tasks.find((t) => t.id === data.task_id);
+        if (task) task.progress = data.task_progress;
+        if (state.activeTask && state.activeTask.id === data.task_id) {
+          state.activeTask.progress = data.task_progress;
+          if (typeof data.last_output_at === "number") {
+            state.activeTask.last_output_at = data.last_output_at;
+          }
+          renderActiveTaskUI();
+        }
+      }
+    });
+
+    es.addEventListener("update_status", (ev) => {
+      const upd = JSON.parse(ev.data);
+      renderUpdateBanner(upd);
+      if (upd.stage === "restarting") {
+        setTimeout(() => {
+          try {
+            window.close();
+          } catch {}
+        }, 250);
+      }
     });
 
     es.onerror = () => {
@@ -898,6 +1080,8 @@
     state.progress = initial.progress || 0;
     state.statusMessage = initial.status_message || "Pronto.";
     state.tasks = initial.tasks || [];
+    state.activeTask = initial.active_task || null;
+    state.update = initial.update || null;
     state.snapshot = initial.snapshot || null;
     state.lastCleanAt = initial.last_clean_at || "";
     state.lastFreedFmt = initial.last_freed_fmt || "";

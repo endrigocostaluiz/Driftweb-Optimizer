@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import hashlib
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -16,6 +20,7 @@ import winreg
 from optimizer.app import find_app_browser, maybe_elevate_on_startup
 from optimizer.config import AppConfig, ConfigStore
 from optimizer.controller import OptimizerController, parse_cli_percent
+from optimizer.models import OptimizationTask, TaskCategory, TaskStatus
 from optimizer.registry_cleaner import (
     RegistryCleaner,
     RegistryIssue,
@@ -24,7 +29,23 @@ from optimizer.registry_cleaner import (
 )
 from optimizer.server import OptimizerServer
 from optimizer.system_info import calculate_health_score, format_bytes, query_recycle_bin, scan_directories
-from optimizer.tasks import TaskRegistry, clean_directory_contents, decode_windows_output
+from optimizer.tasks import (
+    TaskRegistry,
+    TaskRunner,
+    clean_directory_contents,
+    decode_windows_output,
+    run_command_streaming,
+)
+from optimizer.updater import (
+    ReleaseInfo,
+    build_updater_ps1,
+    check_for_update,
+    download_update,
+    is_newer_version,
+    parse_expected_sha256,
+    parse_version,
+    select_release_assets,
+)
 
 
 class TestConfigStore(unittest.TestCase):
@@ -377,6 +398,19 @@ class TestControllerAndServer(unittest.TestCase):
                 reloaded = ConfigStore(cfg_path).load(ctrl.defaults)
                 self.assertTrue(reloaded.toggles["user_temp"])
                 self.assertTrue(reloaded.toggles["renew_ip"])
+
+                req_skip = Request(
+                    f"{srv.base_url}/api/skip",
+                    data=b"{}",
+                    headers={
+                        "X-Auth-Token": srv.auth_token,
+                        "Content-Type": "application/json",
+                    },
+                    method="POST",
+                )
+                with urlopen(req_skip) as resp:
+                    skip_data = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(skip_data, {"skipped": False})
             finally:
                 srv.stop()
 
@@ -423,6 +457,231 @@ class TestControllerAndServer(unittest.TestCase):
         self.assertEqual(parse_cli_percent("0%"), 0.0)
         self.assertEqual(parse_cli_percent("100.0%"), 100.0)
         self.assertIsNone(parse_cli_percent("Executando ipconfig /flushdns"))
+
+    def test_run_command_streaming_utf16le_sfc_format(self) -> None:
+        child_code = (
+            "import sys, time; "
+            "p1 = '\\rVerificação 15% concluída.\\rVerificação 100% concluída.\\r\\n'.encode('utf-16-le'); "
+            "sys.stdout.buffer.write(p1[:7]); sys.stdout.buffer.flush(); time.sleep(0.05); "
+            "sys.stdout.buffer.write(p1[7:]); sys.stdout.buffer.flush()"
+        )
+        lines: list[str] = []
+        rc = run_command_streaming([sys.executable, "-c", child_code], on_log=lines.append)
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            lines,
+            [
+                "Verificação 15% concluída.",
+                "Verificação 100% concluída.",
+            ],
+        )
+        self.assertEqual([parse_cli_percent(x) for x in lines], [15.0, 100.0])
+
+    def test_run_command_streaming_cancel_clean(self) -> None:
+        cancel = threading.Event()
+        timer = threading.Timer(0.2, cancel.set)
+        timer.start()
+        t0 = time.monotonic()
+        try:
+            run_command_streaming(
+                [sys.executable, "-c", "import time; time.sleep(10)"],
+                cancel_event=cancel,
+            )
+        finally:
+            timer.cancel()
+        elapsed = time.monotonic() - t0
+        self.assertTrue(cancel.is_set())
+        self.assertLess(elapsed, 4.0)
+
+    def test_controller_state_exposes_active_task_and_progress(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = OptimizerController(config_store=ConfigStore(Path(tmp) / "cfg.json"))
+            st = ctrl.get_state()
+            self.assertIn("active_task", st)
+            self.assertIsNone(st["active_task"])
+            self.assertIn("update", st)
+            self.assertEqual(st["update"]["stage"], "idle")
+            self.assertTrue(all("progress" in t and t["progress"] is None for t in st["tasks"]))
+
+    def test_run_command_streaming_skip_and_callback_resilience(self) -> None:
+        skip = threading.Event()
+        timer = threading.Timer(0.2, skip.set)
+        timer.start()
+        t0 = time.monotonic()
+        try:
+            run_command_streaming(
+                [sys.executable, "-c", "import time; time.sleep(10)"],
+                skip_event=skip,
+            )
+        finally:
+            timer.cancel()
+        self.assertTrue(skip.is_set())
+        self.assertLess(time.monotonic() - t0, 4.0)
+
+        calls = {"n": 0}
+
+        def _flaky_log(_line: str) -> None:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("simulated ui callback error")
+
+        rc = run_command_streaming(
+            [sys.executable, "-c", "print('line1'); print('line2'); print('line3')"],
+            on_log=_flaky_log,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls["n"], 3)
+
+    def test_dism_commands_include_norestart_and_skip_status(self) -> None:
+        dism_task = OptimizationTask(
+            id="dism_component_cleanup",
+            title="DISM Test",
+            description="desc",
+            benefit="benefit",
+            command_hint="DISM",
+            category=TaskCategory.SISTEMA,
+            default_enabled=True,
+            requires_admin=True,
+            badge_text="Sistema",
+            badge_tone="violet",
+        )
+        runner = TaskRunner()
+        captured_cmds: list[list[str]] = []
+
+        def _fake_stream(cmd, cancel_event=None, on_log=None, on_proc_started=None, skip_event=None):
+            captured_cmds.append(list(cmd))
+            if skip_event is not None:
+                skip_event.set()
+            return 1
+
+        with patch("optimizer.tasks.shutil.which", return_value="C:\\Windows\\System32\\DISM.exe"), patch(
+            "optimizer.tasks.run_command_streaming", side_effect=_fake_stream
+        ):
+            res = runner._execute_single(
+                dism_task,
+                threading.Event(),
+                lambda _line: None,
+                skip_event=threading.Event(),
+            )
+        self.assertTrue(captured_cmds)
+        self.assertIn("/NoRestart", captured_cmds[0])
+        self.assertEqual(res.status, TaskStatus.CANCELLED)
+        self.assertEqual(res.message, "Etapa pulada pelo usuário.")
+
+
+class TestUpdater(unittest.TestCase):
+    def test_version_parsing_and_comparison(self) -> None:
+        self.assertEqual(parse_version("v2.5.0"), (2, 5, 0))
+        self.assertEqual(parse_version("2.4"), (2, 4))
+        self.assertTrue(is_newer_version("v2.5.0", "2.4.0"))
+        self.assertFalse(is_newer_version("v2.4.0", "2.4.0"))
+        self.assertFalse(is_newer_version("v2.3.9", "2.4.0"))
+
+    def test_select_release_assets_and_sha256_parsing(self) -> None:
+        assets = [
+            {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.com/SHA256SUMS.txt"},
+            {"name": "Driftweb.Optimizer.exe", "browser_download_url": "https://example.com/Driftweb.Optimizer.exe", "size": 1234},
+        ]
+        exe_asset, sha_url = select_release_assets(assets)
+        self.assertIsNotNone(exe_asset)
+        assert exe_asset is not None
+        self.assertEqual(exe_asset["name"], "Driftweb.Optimizer.exe")
+        self.assertEqual(sha_url, "https://example.com/SHA256SUMS.txt")
+
+        digest = "a" * 64
+        sums_txt = f"{digest}  Driftweb Optimizer.exe\n"
+        self.assertEqual(parse_expected_sha256(sums_txt, "Driftweb.Optimizer.exe"), digest)
+
+    def test_check_for_update_mocked(self) -> None:
+        payload = {
+            "tag_name": "v2.6.0",
+            "html_url": "https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/tag/v2.6.0",
+            "draft": False,
+            "prerelease": False,
+            "assets": [
+                {
+                    "name": "Driftweb.Optimizer.exe",
+                    "browser_download_url": "https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/download/v2.6.0/Driftweb.Optimizer.exe",
+                    "size": 4096,
+                }
+            ],
+        }
+        with patch("optimizer.updater._http_get_bytes", return_value=json.dumps(payload).encode("utf-8")):
+            rel = check_for_update(current_version="2.5.0")
+            self.assertIsNotNone(rel)
+            assert rel is not None
+            self.assertEqual(rel.version, "2.6.0")
+            self.assertEqual(rel.asset_name, "Driftweb.Optimizer.exe")
+            self.assertIsNone(check_for_update(current_version="2.6.0"))
+
+    def test_download_update_verifies_mz_and_sha256(self) -> None:
+        payload_bytes = b"MZ" + b"\x90" * 4094
+        good_hash = hashlib.sha256(payload_bytes).hexdigest()
+        bad_hash = "0" * 64
+        state = {"sha": f"{good_hash}  Driftweb.Optimizer.exe\n"}
+
+        class _Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_GET(self) -> None:
+                if self.path == "/app.exe":
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload_bytes)))
+                    self.end_headers()
+                    self.wfile.write(payload_bytes)
+                elif self.path == "/SHA256SUMS.txt":
+                    raw = state["sha"].encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        srv = HTTPServer(("127.0.0.1", 0), _Handler)
+        port = srv.server_address[1]
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / "Driftweb Optimizer.exe.new"
+                rel = ReleaseInfo(
+                    version="2.6.0",
+                    tag_name="v2.6.0",
+                    html_url="https://example.com/rel",
+                    asset_name="Driftweb.Optimizer.exe",
+                    download_url=f"http://127.0.0.1:{port}/app.exe",
+                    asset_size=len(payload_bytes),
+                    sha256_url=f"http://127.0.0.1:{port}/SHA256SUMS.txt",
+                )
+                seen_prog: list[tuple[int, int]] = []
+                download_update(rel, dest, on_progress=lambda a, b: seen_prog.append((a, b)))
+                self.assertTrue(dest.exists())
+                self.assertEqual(dest.read_bytes(), payload_bytes)
+                self.assertTrue(seen_prog)
+
+                # Mismatch removes downloaded artifact and raises
+                state["sha"] = f"{bad_hash}  Driftweb.Optimizer.exe\n"
+                dest_bad = Path(tmp) / "bad.exe.new"
+                with self.assertRaises(ValueError):
+                    download_update(rel, dest_bad)
+                self.assertFalse(dest_bad.exists())
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_build_updater_ps1_escapes_quotes_and_supports_rollback(self) -> None:
+        script = build_updater_ps1(
+            Path(r"C:\O'Reilly Tools\Driftweb Optimizer.exe"),
+            Path(r"C:\O'Reilly Tools\Driftweb Optimizer.exe.new"),
+            4321,
+        )
+        self.assertIn("O''Reilly Tools", script)
+        self.assertIn("--skip-update", script)
+        self.assertIn("$backupExe", script)
+        self.assertIn("Move-Item", script)
 
 
 if __name__ == "__main__":

@@ -188,6 +188,11 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"cancelled": cancelled})
             return
 
+        if path == "/api/skip":
+            skipped = ctrl.skip_current_task()
+            self._send_json(HTTPStatus.OK, {"skipped": skipped})
+            return
+
         if path == "/api/logs/clear":
             ctrl.clear_logs()
             self._send_json(HTTPStatus.OK, {"ok": True})

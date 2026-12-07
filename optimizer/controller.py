@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime
+import os
 from pathlib import Path
 import queue
 import re
+import sys
 import threading
-from typing import Any
+import time
+from typing import Any, Callable
 
 from . import APP_NAME, APP_VERSION
 from .config import AppConfig, ConfigStore
@@ -23,8 +26,17 @@ from .system_info import (
     scan_directories,
 )
 from .tasks import TaskRegistry, TaskRunner
+from .updater import (
+    can_self_update,
+    check_for_update,
+    download_update,
+    launch_replace_and_restart,
+)
 
 _CLI_PERCENT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
+_PERCENTAGE_TASK_IDS = frozenset(
+    ("dism_component_cleanup", "dism_restore", "sfc_scan", "defrag_optimize")
+)
 
 
 def parse_cli_percent(line: str) -> float | None:
@@ -48,6 +60,7 @@ class OptimizerController:
         self,
         config_store: ConfigStore | None = None,
         entry_script: Path | None = None,
+        on_restart_requested: Callable[[], None] | None = None,
     ) -> None:
         self.tasks: list[OptimizationTask] = TaskRegistry.get_tasks()
         self.task_map: dict[str, OptimizationTask] = {t.id: t for t in self.tasks}
@@ -63,6 +76,16 @@ class OptimizerController:
 
         self._lock = threading.RLock()
         self._cancel_event = threading.Event()
+        self._skip_event = threading.Event()
+        self._on_restart_requested = on_restart_requested
+        self._update_check_started = False
+        self._update_state: dict[str, Any] = {
+            "stage": "idle",
+            "version": "",
+            "progress": 0,
+            "message": "",
+            "url": "",
+        }
         self._busy_mode: str = "idle"  # "idle" | "scanning" | "running"
         self._has_session_scan: bool = False
         self._progress: float = 0.0
@@ -70,6 +93,13 @@ class OptimizerController:
         self._scan_results: dict[str, ScanMetrics] = {}
         self._task_statuses: dict[str, TaskStatus] = {t.id: TaskStatus.IDLE for t in self.tasks}
         self._task_details: dict[str, str] = {}
+        self._task_progress: dict[str, float | None] = {t.id: None for t in self.tasks}
+        self._active_task_id: str | None = None
+        self._active_task_title: str = ""
+        self._active_task_idx: int = 0
+        self._active_task_total: int = 0
+        self._active_task_started_at: float | None = None
+        self._last_output_at: float | None = None
         self._snapshot: SystemSnapshot = SystemInspector.build_snapshot()
         self._logs: list[dict[str, str]] = []
         self._last_summary: dict[str, Any] | None = None
@@ -98,7 +128,7 @@ class OptimizerController:
                 try:
                     q.get_nowait()
                     q.put_nowait((event_type, payload))
-                except queue.Empty:
+                except (queue.Empty, queue.Full):
                     pass
 
     # ------------------------------------------------------------------ Serialization
@@ -121,6 +151,19 @@ class OptimizerController:
             "total_fmt": format_bytes(metrics.total_bytes),
             "file_count": metrics.file_count,
             "inaccessible_count": metrics.inaccessible_count,
+        }
+
+    def _serialize_active_task(self) -> dict[str, Any] | None:
+        if not self._active_task_id:
+            return None
+        return {
+            "id": self._active_task_id,
+            "title": self._active_task_title,
+            "idx": self._active_task_idx,
+            "total": self._active_task_total,
+            "progress": self._task_progress.get(self._active_task_id),
+            "started_at": self._active_task_started_at,
+            "last_output_at": self._last_output_at,
         }
 
     def get_state(self) -> dict[str, Any]:
@@ -146,6 +189,7 @@ class OptimizerController:
                         "status": self._task_statuses.get(t.id, TaskStatus.IDLE).value,
                         "status_key": self._task_statuses.get(t.id, TaskStatus.IDLE).name.lower(),
                         "detail": self._task_details.get(t.id, ""),
+                        "progress": self._task_progress.get(t.id),
                         "scan": self._serialize_scan(t.id, self._scan_results.get(t.id)),
                     }
                 )
@@ -158,6 +202,7 @@ class OptimizerController:
                 "has_session_scan": self._has_session_scan,
                 "progress": round(self._progress, 1),
                 "status_message": self._status_message,
+                "active_task": self._serialize_active_task(),
                 "toggles": dict(self.app_config.toggles),
                 "last_scan_at": self.app_config.last_scan_at,
                 "last_clean_at": self.app_config.last_clean_at,
@@ -169,6 +214,7 @@ class OptimizerController:
                 "tasks": tasks_payload,
                 "logs": list(self._logs),
                 "last_summary": self._last_summary,
+                "update": dict(self._update_state),
             }
 
     # ------------------------------------------------------------------ Logging
@@ -458,9 +504,17 @@ class OptimizerController:
 
             self._busy_mode = "running"
             self._cancel_event.clear()
+            self._skip_event.clear()
             self._progress = 2.0
             self._last_summary = None
             self._status_message = f"Preparando {len(selected)} módulos..."
+            self._task_progress = {t.id: None for t in self.tasks}
+            self._active_task_id = None
+            self._active_task_title = ""
+            self._active_task_idx = 0
+            self._active_task_total = len(selected)
+            self._active_task_started_at = None
+            self._last_output_at = None
             for t in selected:
                 self._task_statuses[t.id] = TaskStatus.IDLE
                 self._task_details[t.id] = ""
@@ -471,11 +525,13 @@ class OptimizerController:
                 "busy_mode": "running",
                 "progress": 2.0,
                 "status_message": self._status_message,
+                "active_task": None,
                 "task_statuses": {
                     t.id: {
                         "status": self._task_statuses[t.id].value,
                         "status_key": self._task_statuses[t.id].name.lower(),
                         "detail": self._task_details.get(t.id, ""),
+                        "progress": self._task_progress.get(t.id),
                     }
                     for t in self.tasks
                 },
@@ -491,34 +547,64 @@ class OptimizerController:
         return {"started": True, "count": len(selected)}
 
     def _run_worker(self, selected: list[OptimizationTask]) -> None:
-        run_ctx: dict[str, int] = {"idx": 1, "total": max(1, len(selected))}
+        run_ctx: dict[str, Any] = {
+            "task_id": "",
+            "idx": 1,
+            "total": max(1, len(selected)),
+            "last_line": "",
+        }
 
         def on_task_start(task: OptimizationTask, idx: int, total: int) -> None:
+            run_ctx["task_id"] = task.id
             run_ctx["idx"] = idx
             run_ctx["total"] = max(1, total)
+            run_ctx["last_line"] = ""
             msg = f"Executando [{idx}/{total}]: {task.title}..."
             base_prog = ((idx - 1) / max(1, total)) * 100.0
+            now = time.time()
+            init_prog = 0.0 if task.id in _PERCENTAGE_TASK_IDS else None
             with self._lock:
                 self._task_statuses[task.id] = TaskStatus.RUNNING
+                self._task_progress[task.id] = init_prog
+                self._active_task_id = task.id
+                self._active_task_title = task.title
+                self._active_task_idx = idx
+                self._active_task_total = max(1, total)
+                self._active_task_started_at = now
+                self._last_output_at = now
                 self._status_message = msg
                 self._progress = max(self._progress, base_prog)
+                overall_pct = round(self._progress, 1)
             self._publish(
                 "task_start",
                 {
                     "task_id": task.id,
+                    "title": task.title,
                     "idx": idx,
                     "total": total,
                     "status": TaskStatus.RUNNING.value,
                     "status_key": TaskStatus.RUNNING.name.lower(),
                     "status_message": msg,
+                    "progress": overall_pct,
+                    "task_progress": init_prog,
+                    "started_at": now,
+                    "last_output_at": now,
                 },
             )
 
         def on_task_done(result: TaskResult, idx: int, total: int) -> None:
             pct = round((idx / max(total, 1)) * 100.0, 1)
             with self._lock:
+                final_task_prog = (
+                    100.0
+                    if result.status == TaskStatus.DONE
+                    else self._task_progress.get(result.task_id)
+                )
                 self._task_statuses[result.task_id] = result.status
                 self._task_details[result.task_id] = result.message
+                self._task_progress[result.task_id] = final_task_prog
+                if self._active_task_id == result.task_id:
+                    self._active_task_id = None
                 self._progress = pct
             self._publish(
                 "task_done",
@@ -529,35 +615,58 @@ class OptimizerController:
                     "detail": result.message,
                     "freed_bytes": result.freed_bytes,
                     "progress": pct,
+                    "task_progress": final_task_prog,
                 },
             )
 
         def on_log(line: str) -> None:
-            lower = line.lower()
-            lvl = "info"
-            if "erro" in lower or "falh" in lower or "negado" in lower:
-                lvl = "error"
-            elif "conclu" in lower or "liberados" in lower or "sucesso" in lower:
-                lvl = "success"
-            elif line.startswith("---"):
-                lvl = "accent"
-            self._append_log(line, level=lvl)
+            if line != run_ctx.get("last_line"):
+                run_ctx["last_line"] = line
+                lower = line.lower()
+                lvl = "info"
+                if "erro" in lower or "falh" in lower or "negado" in lower:
+                    lvl = "error"
+                elif "conclu" in lower or "liberados" in lower or "sucesso" in lower:
+                    lvl = "success"
+                elif line.startswith("---"):
+                    lvl = "accent"
+                self._append_log(line, level=lvl)
 
+            now = time.time()
             cli_pct = parse_cli_percent(line)
-            if cli_pct is not None:
-                idx = run_ctx["idx"]
-                total = run_ctx["total"]
-                base = ((idx - 1) / total) * 100.0
-                slice_w = 100.0 / total
-                mapped = base + slice_w * (cli_pct / 100.0)
-                with self._lock:
+            prog_val: float | None = None
+            task_prog_val: float | None = None
+            tid = str(run_ctx.get("task_id") or "")
+
+            with self._lock:
+                self._last_output_at = now
+                if cli_pct is not None:
+                    clamped_cli = round(max(0.0, min(100.0, cli_pct)), 1)
+                    if tid:
+                        prev_task = self._task_progress.get(tid)
+                        if prev_task is None or clamped_cli > prev_task:
+                            self._task_progress[tid] = clamped_cli
+                            task_prog_val = clamped_cli
+                        else:
+                            task_prog_val = prev_task
+                    idx = int(run_ctx["idx"])
+                    total = int(run_ctx["total"])
+                    base = ((idx - 1) / total) * 100.0
+                    slice_w = 100.0 / total
+                    mapped = base + slice_w * (clamped_cli / 100.0)
                     if mapped > self._progress:
                         self._progress = mapped
                         prog_val = round(self._progress, 1)
-                    else:
-                        prog_val = None
+
+            if prog_val is not None or task_prog_val is not None:
+                payload: dict[str, Any] = {
+                    "task_id": tid,
+                    "task_progress": task_prog_val,
+                    "last_output_at": now,
+                }
                 if prog_val is not None:
-                    self._publish("progress", {"progress": prog_val})
+                    payload["progress"] = prog_val
+                self._publish("progress", payload)
 
         def on_all_done(results: list[TaskResult]) -> None:
             freed_total = sum(r.freed_bytes for r in results)
@@ -596,6 +705,10 @@ class OptimizerController:
                 self.config_store.save(self.app_config)
                 self._busy_mode = "idle"
                 self._progress = 100.0
+                self._active_task_id = None
+                self._active_task_title = ""
+                self._active_task_started_at = None
+                self._last_output_at = None
                 self._status_message = summary_text
                 self._last_summary = summary_payload
                 last_clean = self.app_config.last_clean_at
@@ -606,6 +719,7 @@ class OptimizerController:
                 {
                     "busy_mode": "idle",
                     "progress": 100.0,
+                    "active_task": None,
                     "status_message": summary_text,
                     "last_clean_at": last_clean,
                     "last_freed_bytes": freed_total,
@@ -625,6 +739,7 @@ class OptimizerController:
             on_task_done=on_task_done,
             on_log=on_log,
             on_all_done=on_all_done,
+            skip_event=self._skip_event,
         )
 
     def _refresh_scan_after_run(self) -> None:
@@ -665,6 +780,17 @@ class OptimizerController:
         self._publish("snapshot", {"snapshot": snap_payload})
 
     # ------------------------------------------------------------------ Control
+    def skip_current_task(self) -> bool:
+        with self._lock:
+            if self._busy_mode != "running":
+                return False
+            self._status_message = "Pulando etapa atual..."
+        self._skip_event.set()
+        self.runner.terminate_active()
+        self._append_log("Pulando etapa atual...", level="warning")
+        self._publish("status", {"status_message": self._status_message})
+        return True
+
     def cancel(self) -> bool:
         with self._lock:
             if self._busy_mode == "idle":
@@ -680,3 +806,132 @@ class OptimizerController:
         with self._lock:
             self.config_store.save(self.app_config)
         return relaunch_as_admin(self.entry_script)
+
+    # ------------------------------------------------------------------ Auto Update
+    def _set_update_state(
+        self,
+        stage: str,
+        version: str = "",
+        progress: int = 0,
+        message: str = "",
+        url: str = "",
+        broadcast: bool = True,
+    ) -> None:
+        payload = {
+            "stage": stage,
+            "version": version,
+            "progress": max(0, min(100, int(progress))),
+            "message": message,
+            "url": url,
+        }
+        with self._lock:
+            self._update_state = dict(payload)
+        if broadcast:
+            self._publish("update_status", payload)
+
+    def start_update_check(self, auto_apply: bool = True) -> None:
+        with self._lock:
+            if self._update_check_started:
+                return
+            self._update_check_started = True
+        threading.Thread(
+            target=self._update_worker,
+            args=(auto_apply,),
+            daemon=True,
+        ).start()
+
+    def _update_worker(self, auto_apply: bool) -> None:
+        self._set_update_state(stage="checking", broadcast=False)
+        release = check_for_update()
+        if not release:
+            self._set_update_state(stage="up_to_date", broadcast=False)
+            return
+
+        self._append_log(
+            f"Nova versão v{release.version} detectada no GitHub Releases.",
+            level="accent",
+        )
+
+        if not (auto_apply and can_self_update()):
+            self._set_update_state(
+                stage="available",
+                version=release.version,
+                progress=0,
+                message=f"Nova versão v{release.version} disponível no GitHub!",
+                url=release.html_url,
+            )
+            return
+
+        with self._lock:
+            mode = self._busy_mode
+        if mode == "running":
+            self._set_update_state(
+                stage="available",
+                version=release.version,
+                progress=0,
+                message=f"Nova versão v{release.version} disponível (finalize a otimização para atualizar).",
+                url=release.html_url,
+            )
+            return
+
+        if mode == "scanning":
+            self.cancel()
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                with self._lock:
+                    if self._busy_mode == "idle":
+                        break
+                time.sleep(0.1)
+
+        current_exe = Path(sys.executable)
+        new_exe = current_exe.with_name(f"{current_exe.name}.new")
+        last_pct = -1
+
+        self._set_update_state(
+            stage="downloading",
+            version=release.version,
+            progress=0,
+            message=f"Baixando atualização v{release.version}...",
+            url=release.html_url,
+        )
+
+        def _on_dl_progress(downloaded: int, total: int) -> None:
+            nonlocal last_pct
+            if total <= 0:
+                return
+            pct = max(0, min(100, int((downloaded * 100) / total)))
+            if pct == last_pct or (pct - last_pct < 3 and pct < 100):
+                return
+            last_pct = pct
+            self._set_update_state(
+                stage="downloading",
+                version=release.version,
+                progress=pct,
+                message=f"Baixando Driftweb Optimizer v{release.version}... {pct}%",
+                url=release.html_url,
+            )
+
+        try:
+            download_update(release, new_exe, on_progress=_on_dl_progress)
+            launch_replace_and_restart(current_exe, new_exe, os.getpid())
+        except Exception as exc:
+            self._append_log(f"Falha ao baixar atualização automática: {exc}", level="warning")
+            self._set_update_state(
+                stage="available",
+                version=release.version,
+                progress=0,
+                message=f"Nova versão v{release.version} disponível para download manual.",
+                url=release.html_url,
+            )
+            return
+
+        self._set_update_state(
+            stage="restarting",
+            version=release.version,
+            progress=100,
+            message=f"Atualização v{release.version} pronta. Reiniciando...",
+            url=release.html_url,
+        )
+        time.sleep(0.6)
+        if self._on_restart_requested:
+            self._on_restart_requested()

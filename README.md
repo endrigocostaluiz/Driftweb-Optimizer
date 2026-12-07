@@ -37,7 +37,8 @@ Em vez de responder `S/N` às cegas em um terminal preto, você tem um painel vi
 
 - **Análise em tempo real + Score de Saúde (`0–100`)** — monitora Disco `C:`, Memória RAM, pendência de reinício do Windows e espaço recuperável antes da limpeza.
 - **16 módulos com chaves Liga/Desliga** — separados por cores consistentes em **Limpeza** (esmeralda), **Rede** (ciano) e **Sistema e Disco** (violeta).
-- **Barra de progresso 12px com `%` ao vivo** — acompanha varredura de pastas grandes (como `%TEMP%`) e saídas percentuais de ferramentas nativas (`DISM`, `SFC`, `defrag`).
+- **Barra de progresso 12px com `%` ao vivo + progresso individual** — acompanha varredura de pastas grandes (como `%TEMP%`), saídas percentuais nativas (`DISM`, `SFC`, `defrag`), contador de tempo decorrido/última saída e botão **Pular etapa** no Console para avançar tarefas longas sem abortar a execução.
+- **Atualização automática pelo GitHub Releases** — ao iniciar, verifica a versão mais recente publicada no repositório, baixa e valida o executável (`MZ` + `SHA-256`) em segundo plano, substitui com segurança e reabre automaticamente.
 - **Limpeza segura do Registro (`HKCU`)** — detecta apenas entradas órfãs reais (programas removidos em `Run`, `AppCompatFlags` e `MuiCache`) e gera backup `.reg` reversível obrigatório antes de remover qualquer item.
 - **Perfis Rápidos coloridos** — *Limpeza Rápida*, *Rede*, *Completa* e *Desmarcar*, com preferências salvas automaticamente em `config.json`.
 - **Administrador por padrão** — o `.exe` possui manifesto UAC (`--uac-admin`) e o launcher `.pyw` tenta elevação automática ao abrir (com fallback seguro para Modo Padrão caso o UAC seja recusado).
@@ -85,6 +86,7 @@ Driftweb Optimizer.pyw / .exe
         ├── optimizer/server.py           -> Servidor HTTP loopback (127.0.0.1) + SSE em tempo real
         ├── optimizer/controller.py       -> Estado thread-safe, perfis, stream de progresso % e logs
         ├── optimizer/tasks.py            -> Varredura, limpeza segura e execução de comandos Windows
+        ├── optimizer/updater.py          -> Verificação e auto-atualização via GitHub Releases
         ├── optimizer/registry_cleaner.py -> Scanner HKCU conservador + backup .reg UTF-16LE
         ├── optimizer/system_info.py      -> Telemetria Windows (RAM, Disco, Lixeira, Pending Reboot)
         └── optimizer/web/                -> Interface Midnight Slate Liquid Glass (HTML/CSS/JS local)

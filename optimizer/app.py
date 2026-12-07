@@ -89,9 +89,15 @@ def run_app() -> None:
     if maybe_elevate_on_startup():
         return
 
-    controller = OptimizerController()
+    server_ref: list[OptimizerServer] = []
+    controller = OptimizerController(
+        on_restart_requested=lambda: server_ref[0].request_shutdown() if server_ref else None
+    )
     server = OptimizerServer(controller=controller, auto_shutdown=True)
+    server_ref.append(server)
     server.start()
+    if "--skip-update" not in sys.argv[1:]:
+        controller.start_update_check(auto_apply=True)
 
     browser_exe, _kind = find_app_browser()
     if browser_exe:

@@ -408,11 +408,50 @@ def clean_directory_contents(
     return freed_bytes, deleted_files, skipped_files
 
 
+_HEAVY_SERVICING_TASKS = frozenset(
+    ("dism_component_cleanup", "dism_restore", "sfc_scan", "defrag_optimize")
+)
+
+
+def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
+    """Terminate a child process and its Windows process tree without hanging."""
+    if proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=1.5)
+        return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+    if proc.poll() is None and os.name == "nt":
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creation_flags,
+                timeout=4,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
 def run_command_streaming(
     cmd: list[str],
     cancel_event: threading.Event | None = None,
     on_log: LogCallback | None = None,
     on_proc_started: Callable[[subprocess.Popen[bytes]], None] | None = None,
+    skip_event: threading.Event | None = None,
 ) -> int:
     """Run a Windows CLI command hidden, streaming live output lines via on_log."""
     creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -421,52 +460,114 @@ def run_command_streaming(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
+        bufsize=0,
         creationflags=creation_flags,
     )
     if on_proc_started:
         on_proc_started(proc)
 
+    def _emit_line(line: str) -> None:
+        cleaned = line.strip()
+        if cleaned and on_log:
+            try:
+                on_log(cleaned)
+            except Exception:
+                pass
+
+    def _split_text_lines(text_buf: str) -> str:
+        while "\n" in text_buf or "\r" in text_buf:
+            idx_n = text_buf.find("\n")
+            idx_r = text_buf.find("\r")
+            indices = [i for i in (idx_n, idx_r) if i != -1]
+            cut = min(indices)
+            line = text_buf[:cut]
+            if text_buf[cut : cut + 2] == "\r\n":
+                text_buf = text_buf[cut + 2 :]
+            else:
+                text_buf = text_buf[cut + 1 :]
+            _emit_line(line)
+        return text_buf
+
     def _reader() -> None:
         assert proc.stdout is not None
-        buffer = b""
-        while True:
-            chunk = proc.stdout.read(256)
-            if not chunk:
-                break
-            buffer += chunk
-            while b"\n" in buffer or b"\r" in buffer:
-                idx_n = buffer.find(b"\n")
-                idx_r = buffer.find(b"\r")
-                indices = [i for i in (idx_n, idx_r) if i != -1]
-                cut = min(indices)
-                line_bytes = buffer[:cut]
-                if buffer[cut : cut + 2] == b"\r\n":
-                    buffer = buffer[cut + 2 :]
+        raw_buf = b""
+        text_buf = ""
+        is_utf16: bool | None = None
+        try:
+            fd = proc.stdout.fileno()
+            while True:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                raw_buf += chunk
+                if is_utf16 is None:
+                    if len(raw_buf) < 2:
+                        continue
+                    is_utf16 = raw_buf.startswith(b"\xff\xfe") or (
+                        any(b == 0 for b in raw_buf[1::2])
+                        and not any(b == 0 for b in raw_buf[0::2])
+                    )
+
+                if is_utf16:
+                    even_len = len(raw_buf) & ~1
+                    if even_len:
+                        piece = (
+                            raw_buf[:even_len]
+                            .decode("utf-16-le", errors="replace")
+                            .lstrip("\ufeff")
+                            .replace("\x00", "")
+                        )
+                        raw_buf = raw_buf[even_len:]
+                        text_buf = _split_text_lines(text_buf + piece)
                 else:
-                    buffer = buffer[cut + 1 :]
-                text = decode_windows_output(line_bytes).strip()
-                if text and on_log:
-                    on_log(text)
-        if buffer:
-            text = decode_windows_output(buffer).strip()
-            if text and on_log:
-                on_log(text)
+                    while b"\n" in raw_buf or b"\r" in raw_buf:
+                        idx_n = raw_buf.find(b"\n")
+                        idx_r = raw_buf.find(b"\r")
+                        indices = [i for i in (idx_n, idx_r) if i != -1]
+                        cut = min(indices)
+                        line_bytes = raw_buf[:cut]
+                        if raw_buf[cut : cut + 2] == b"\r\n":
+                            raw_buf = raw_buf[cut + 2 :]
+                        else:
+                            raw_buf = raw_buf[cut + 1 :]
+                        _emit_line(decode_windows_output(line_bytes))
+        except OSError:
+            pass
+        finally:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+
+        if is_utf16:
+            if len(raw_buf) >= 2:
+                even_len = len(raw_buf) & ~1
+                text_buf += (
+                    raw_buf[:even_len]
+                    .decode("utf-16-le", errors="replace")
+                    .lstrip("\ufeff")
+                    .replace("\x00", "")
+                )
+            if text_buf:
+                _emit_line(text_buf)
+        elif raw_buf:
+            _emit_line(decode_windows_output(raw_buf))
 
     reader_thread = threading.Thread(target=_reader, daemon=True)
     reader_thread.start()
 
-    while proc.poll() is None:
-        if cancel_event and cancel_event.is_set():
-            try:
-                proc.terminate()
-                proc.wait(timeout=3)
-            except (OSError, subprocess.TimeoutExpired):
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
+    while True:
+        should_stop = (cancel_event is not None and cancel_event.is_set()) or (
+            skip_event is not None and skip_event.is_set()
+        )
+        if should_stop:
+            _terminate_process_tree(proc)
             break
-        reader_thread.join(timeout=0.15)
+        try:
+            proc.wait(timeout=0.2)
+            break
+        except subprocess.TimeoutExpired:
+            continue
 
     reader_thread.join(timeout=1.0)
     return int(proc.returncode if proc.returncode is not None else -1)
@@ -483,10 +584,7 @@ class TaskRunner:
         with self._active_proc_lock:
             proc = self._active_proc
         if proc and proc.poll() is None:
-            try:
-                proc.terminate()
-            except OSError:
-                pass
+            _terminate_process_tree(proc)
 
     def _set_active_proc(self, proc: subprocess.Popen[bytes] | None) -> None:
         with self._active_proc_lock:
@@ -545,11 +643,15 @@ class TaskRunner:
         on_task_done: Callable[[TaskResult, int, int], None],
         on_log: LogCallback,
         on_all_done: Callable[[list[TaskResult]], None],
+        skip_event: threading.Event | None = None,
     ) -> None:
         results: list[TaskResult] = []
         total = len(tasks)
 
         for idx, task in enumerate(tasks, start=1):
+            if skip_event is not None:
+                skip_event.clear()
+
             if cancel_event.is_set():
                 res = TaskResult(
                     task_id=task.id,
@@ -575,7 +677,7 @@ class TaskRunner:
                 on_task_done(res, idx, total)
                 continue
 
-            res = self._execute_single(task, cancel_event, on_log)
+            res = self._execute_single(task, cancel_event, on_log, skip_event=skip_event)
             results.append(res)
             on_task_done(res, idx, total)
 
@@ -586,6 +688,7 @@ class TaskRunner:
         task: OptimizationTask,
         cancel_event: threading.Event,
         on_log: LogCallback,
+        skip_event: threading.Event | None = None,
     ) -> TaskResult:
         if task.id == "recycle_bin":
             return self._run_recycle_bin(task, on_log)
@@ -600,14 +703,20 @@ class TaskRunner:
             return self._clean_task_dirs(task, cancel_event, on_log)
 
         if task.id == "renew_ip":
-            return self._run_renew_ip(task, cancel_event, on_log)
+            return self._run_renew_ip(task, cancel_event, on_log, skip_event=skip_event)
 
         cmd_map = {
             "flush_dns": ["ipconfig", "/flushdns"],
             "arp_cache": ["netsh", "interface", "ip", "delete", "arpcache"],
             "winsock_reset": ["netsh", "winsock", "reset"],
-            "dism_component_cleanup": ["DISM", "/online", "/cleanup-image", "/startcomponentcleanup"],
-            "dism_restore": ["DISM", "/online", "/cleanup-image", "/restorehealth"],
+            "dism_component_cleanup": [
+                "DISM",
+                "/online",
+                "/cleanup-image",
+                "/startcomponentcleanup",
+                "/NoRestart",
+            ],
+            "dism_restore": ["DISM", "/online", "/cleanup-image", "/restorehealth", "/NoRestart"],
             "sfc_scan": ["sfc", "/scannow"],
             "defrag_optimize": ["defrag", "/C", "/O"],
         }
@@ -626,11 +735,19 @@ class TaskRunner:
             on_log(msg)
             return TaskResult(task_id=task.id, status=TaskStatus.ERROR, message=msg, return_code=-1)
 
+        on_log(f"Executando: {' '.join(cmd)}")
+        if task.id in _HEAVY_SERVICING_TASKS:
+            on_log(
+                "Aviso: etapa pesada do Windows — pode levar vários minutos e pausar "
+                "temporariamente (ex.: 20%) enquanto processa componentes."
+            )
+
         rc = run_command_streaming(
             cmd,
             cancel_event=cancel_event,
             on_log=on_log,
             on_proc_started=self._set_active_proc,
+            skip_event=skip_event,
         )
         self._set_active_proc(None)
 
@@ -639,6 +756,14 @@ class TaskRunner:
                 task_id=task.id,
                 status=TaskStatus.CANCELLED,
                 message="Execução cancelada pelo usuário.",
+                return_code=rc,
+            )
+
+        if skip_event is not None and skip_event.is_set():
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.CANCELLED,
+                message="Etapa pulada pelo usuário.",
                 return_code=rc,
             )
 
@@ -829,6 +954,7 @@ class TaskRunner:
         task: OptimizationTask,
         cancel_event: threading.Event,
         on_log: LogCallback,
+        skip_event: threading.Event | None = None,
     ) -> TaskResult:
         on_log("Executando: ipconfig /release")
         rc_rel = run_command_streaming(
@@ -836,6 +962,7 @@ class TaskRunner:
             cancel_event=cancel_event,
             on_log=on_log,
             on_proc_started=self._set_active_proc,
+            skip_event=skip_event,
         )
         self._set_active_proc(None)
 

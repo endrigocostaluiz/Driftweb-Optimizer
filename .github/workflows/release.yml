@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag da release (ex: v2.4.0)"
+        description: "Tag da release (ex: v2.5.0)"
         required: false
-        default: "v2.4.0"
+        default: "v2.5.0"
 
 permissions:
   contents: write
@@ -73,6 +73,8 @@ jobs:
             - **`SHA256SUMS.txt`** — hash SHA-256 para verificação de integridade do executável.
 
             ### Principais destaques
+            - Auto-update automático via GitHub Releases (verificação na inicialização, download validado com `MZ` + `SHA-256`, substituição segura e reabertura automática)
+            - Correção de travamentos no streaming UTF-16LE (`SFC`) e `DISM` (`/NoRestart`), barra de progresso individual por etapa, cronômetro/heartbeat e botão **Pular etapa**
             - Análise em tempo real com progresso `%` contínuo e score de saúde `0–100`
             - 16 módulos em **Limpeza (7)**, **Rede (4)** e **Sistema e Disco (5)** com explicação **"O que melhora"**
             - Limpeza segura do Registro (`HKCU`) com backup `.reg` obrigatório antes de remover entradas órfãs

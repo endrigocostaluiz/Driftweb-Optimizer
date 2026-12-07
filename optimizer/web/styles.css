@@ -857,6 +857,90 @@ body {
   color: var(--text);
 }
 
+/* Auto-Update Banner */
+.update-banner {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 15px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(90deg, rgba(14, 165, 233, 0.2), rgba(16, 185, 129, 0.14));
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  box-shadow: var(--specular);
+  backdrop-filter: blur(20px);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.update-banner[hidden] {
+  display: none;
+}
+
+.update-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.update-banner-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--cyan);
+  box-shadow: 0 0 10px var(--cyan);
+}
+
+.update-banner-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.update-banner-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.update-banner-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-banner-progress[hidden] {
+  display: none;
+}
+
+.update-banner-rail {
+  width: 130px;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.update-banner-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--cyan));
+  transition: width 0.2s ease;
+}
+
+.update-banner-pct {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------------- Scrollable Modules List ---------------- */
 .modules-scroll {
   flex: 1 1 0;
@@ -1239,6 +1323,44 @@ body {
   color: var(--rose);
 }
 
+.card-progress {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.card-progress-rail {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.card-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--cyan));
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.45);
+  transition: width 0.25s ease;
+}
+
+.card-progress-fill.is-indeterminate {
+  width: 38% !important;
+  animation: taskIndeterminate 1.35s ease-in-out infinite;
+}
+
+.card-progress-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .spinner-dot {
   width: 8px;
   height: 8px;
@@ -1455,6 +1577,97 @@ body {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+.console-task-strip {
+  padding: 7px 14px 8px;
+  background: rgba(30, 41, 59, 0.65);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.console-task-strip[hidden] {
+  display: none;
+}
+
+.console-task-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.console-task-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.console-task-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.console-task-meta {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.console-task-meta.is-stale {
+  color: var(--amber);
+}
+
+.console-task-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.console-task-rail {
+  flex: 1;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.console-task-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--cyan));
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+  transition: width 0.25s ease;
+}
+
+.console-task-fill.is-indeterminate {
+  width: 35% !important;
+  animation: taskIndeterminate 1.35s ease-in-out infinite;
+}
+
+@keyframes taskIndeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
+
+.console-task-pct {
+  min-width: 72px;
+  text-align: right;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+}
+
 .console-actions {
   display: flex;
   gap: 6px;
@@ -1472,9 +1685,37 @@ body {
   cursor: pointer;
 }
 
-.btn-mini:hover {
+.btn-mini:hover:not(:disabled) {
   color: var(--text);
   background: rgba(255, 255, 255, 0.15);
+}
+
+.btn-mini:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-mini--warn {
+  border-color: rgba(251, 191, 36, 0.38);
+  background: rgba(251, 191, 36, 0.14);
+  color: var(--amber);
+}
+
+.btn-mini--warn:hover:not(:disabled) {
+  background: rgba(251, 191, 36, 0.24);
+  color: #fde68a;
+}
+
+.btn-mini--accent {
+  border-color: rgba(56, 189, 248, 0.42);
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--cyan);
+  text-decoration: none;
+}
+
+.btn-mini--accent:hover {
+  background: rgba(56, 189, 248, 0.28);
+  color: #e0f2fe;
 }
 
 .console-output {

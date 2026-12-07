@@ -189,6 +189,23 @@
         </div>
       </header>
 
+      <!-- Auto-Update Banner -->
+      <div class="update-banner" id="updateBanner" hidden>
+        <div class="update-banner-main">
+          <span class="update-banner-dot"></span>
+          <span class="update-banner-text" id="updateText">Verificando atualizações...</span>
+        </div>
+        <div class="update-banner-right">
+          <div class="update-banner-progress" id="updateProgressWrap" hidden>
+            <div class="update-banner-rail">
+              <div class="update-banner-fill" id="updateProgressFill"></div>
+            </div>
+            <span class="update-banner-pct" id="updateProgressPct">0%</span>
+          </div>
+          <a class="btn-mini btn-mini--accent" id="updateLinkBtn" href="#" target="_blank" rel="noopener noreferrer" hidden>Abrir Release</a>
+        </div>
+      </div>
+
       <!-- Insight / Notice Banner -->
       <div class="insight-banner" id="insightBanner" hidden>
         <div class="insight-icon" id="insightIcon"></div>
@@ -227,6 +244,21 @@
             <div class="console-actions">
               <button class="btn-mini" id="btnCopyLog" type="button">Copiar</button>
               <button class="btn-mini" id="btnClearLog" type="button">Limpar</button>
+            </div>
+          </div>
+          <div class="console-task-strip" id="consoleTaskStrip" hidden>
+            <div class="console-task-top">
+              <span class="console-task-title" id="consoleTaskTitle">—</span>
+              <div class="console-task-right">
+                <span class="console-task-meta" id="consoleTaskMeta">Decorrido 00:00</span>
+                <button class="btn-mini btn-mini--warn" id="btnSkipTask" type="button">Pular etapa</button>
+              </div>
+            </div>
+            <div class="console-task-row">
+              <div class="console-task-rail">
+                <div class="console-task-fill" id="consoleTaskProgress"></div>
+              </div>
+              <span class="console-task-pct" id="consoleTaskPct">Em andamento</span>
             </div>
           </div>
           <div class="console-output" id="consoleOutput"></div>
