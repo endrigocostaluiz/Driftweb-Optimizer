@@ -11,7 +11,15 @@
 [![Zero Dependencies](https://img.shields.io/badge/Runtime-Zero%20Depend%C3%AAncias-10B981?style=for-the-badge)](#arquitetura-e-como-funciona)
 [![Latest Release](https://img.shields.io/github/v/release/endrigocostaluiz/Driftweb-Optimizer?style=for-the-badge&color=38BDF8&label=Download%20Release)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest)
 
-[Baixar Executável (.exe)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest) · [O que é](#-o-que-é-e-para-que-serve) · [Módulos (16)](#-módulos-disponíveis-16) · [Como funciona](#-arquitetura-e-como-funciona) · [Como usar](#-como-baixar-e-usar)
+<br /><br />
+
+<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe">
+  <img src="assets/download-button.svg" alt="Baixar Driftweb Optimizer (.exe) — Última Versão" width="440" />
+</a>
+
+<br />
+
+[Baixar Executável (.exe)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe) · [Ver todas as Releases e SHA-256](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest) · [O que é](#-o-que-é-e-para-que-serve) · [Módulos (16)](#-módulos-disponíveis-16) · [Como funciona](#-arquitetura-e-como-funciona) · [Como usar](#-como-baixar-e-usar)
 
 </div>
 
@@ -104,9 +112,14 @@ Driftweb Optimizer.pyw / .exe
 ## 🚀 Como baixar e usar
 
 ### Opção 1 — Executável pronto (Recomendado, sem precisar de Python)
-1. Acesse a página de [**Releases**](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest).
-2. Baixe **`Driftweb Optimizer.exe`**.
-3. Dê um duplo clique e aceite o prompt do UAC para abrir com privilégios de Administrador.
+
+<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe">
+  <img src="assets/download-button.svg" alt="Baixar Driftweb Optimizer (.exe) — Última Versão" width="440" />
+</a>
+
+1. Clique no botão acima para baixar direto **`Driftweb.Optimizer.exe`** da última versão (ou acesse [Releases e SHA-256](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest)).
+2. Dê um duplo clique no executável baixado e aceite o prompt do UAC para abrir com privilégios de Administrador.
+3. Nas próximas atualizações, o próprio aplicativo verifica, baixa e atualiza automaticamente pelo GitHub Releases.
 
 ### Opção 2 — Executar direto do código-fonte (Python 3.12+)
 ```powershell
