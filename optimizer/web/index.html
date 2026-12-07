@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#121A2C" />
+  <meta name="opt-token" content="__OPT_TOKEN__" />
+  <title>Driftweb Optimizer</title>
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" href="/logo.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Animated Liquid Aurora Mesh -->
+  <div class="aurora-stage" aria-hidden="true">
+    <div class="aurora-orb aurora-orb--emerald"></div>
+    <div class="aurora-orb aurora-orb--cyan"></div>
+    <div class="aurora-orb aurora-orb--violet"></div>
+    <div class="aurora-noise"></div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Left Glass Sidebar -->
+    <aside class="sidebar glass-panel">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>Driftweb Optimizer</h1>
+            <span class="version-pill" id="appVersion">v2.4</span>
+          </div>
+          <p>Otimização inteligente do Windows</p>
+        </div>
+      </div>
+
+      <!-- Hero Health Gauge -->
+      <section class="gauge-card" id="gaugeCard">
+        <div class="gauge-halo" aria-hidden="true"></div>
+        <div class="gauge-wrap">
+          <svg class="gauge-svg" viewBox="0 0 160 160" aria-hidden="true">
+            <defs>
+              <linearGradient id="gaugeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#34D399" id="gaugeStop1" />
+                <stop offset="100%" stop-color="#38BDF8" id="gaugeStop2" />
+              </linearGradient>
+            </defs>
+            <circle class="gauge-track" cx="80" cy="80" r="64" />
+            <circle class="gauge-arc" id="gaugeArc" cx="80" cy="80" r="64" stroke="url(#gaugeGrad)" />
+          </svg>
+          <div class="gauge-center">
+            <span class="gauge-score" id="healthScore">--</span>
+            <span class="gauge-label" id="healthLabel">Analisando...</span>
+          </div>
+        </div>
+        <div class="gauge-caption" id="gaugeCaption">Verificando arquivos e sistema...</div>
+      </section>
+
+      <!-- Expressive Pill Actions -->
+      <div class="primary-actions">
+        <button class="btn btn-glass btn-lg" id="btnScan" type="button">
+          <span class="btn-icon" id="btnScanIcon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+          </span>
+          <span id="btnScanLabel">Analisar Sistema</span>
+        </button>
+
+        <button class="btn btn-primary btn-lg" id="btnRun" type="button">
+          <svg id="btnRunIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
+          </svg>
+          <span id="btnRunLabel">Otimizar Agora</span>
+          <span class="btn-count" id="btnRunCount">0</span>
+        </button>
+      </div>
+
+      <!-- Bento Telemetry Grid -->
+      <div class="bento-telemetry">
+        <div class="stat-card stat-card--featured">
+          <div class="stat-head">
+            <span>Espaço Recuperável</span>
+            <span class="stat-pill" id="reclaimFiles">--</span>
+          </div>
+          <div class="stat-value" id="reclaimBytes">Analisando...</div>
+        </div>
+
+        <div class="bento-row">
+          <div class="stat-card">
+            <div class="stat-head">
+              <span>Disco C:</span>
+              <span class="stat-pct" id="diskPct">--%</span>
+            </div>
+            <div class="stat-value-xs" id="diskText">--</div>
+            <div class="mini-bar"><div class="mini-bar-fill mini-bar-fill--cyan" id="diskBar"></div></div>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-head">
+              <span>RAM</span>
+              <span class="stat-pct" id="ramPct">--%</span>
+            </div>
+            <div class="stat-value-xs" id="ramText">--</div>
+            <div class="mini-bar"><div class="mini-bar-fill mini-bar-fill--emerald" id="ramBar"></div></div>
+          </div>
+        </div>
+
+        <div class="stat-card stat-card--compact">
+          <div class="stat-head">
+            <span>Última Otimização</span>
+            <span class="stat-value-xs" id="lastCleanText">Ainda não executada</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Presets with Semantic Colors & Icons -->
+      <div class="presets-block">
+        <div class="section-eyebrow">PERFIS RÁPIDOS</div>
+        <div class="presets-grid">
+          <button class="preset-chip preset-chip--emerald" data-preset="quick" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
+            </svg>
+            <span>Limpeza Rápida</span>
+          </button>
+          <button class="preset-chip preset-chip--cyan" data-preset="network" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+              <path d="M1.42 9a16 16 0 0 1 21.16 0" />
+              <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+              <line x1="12" y1="20" x2="12.01" y2="20" />
+            </svg>
+            <span>Rede</span>
+          </button>
+          <button class="preset-chip preset-chip--violet" data-preset="full" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <path d="m9 12 2 2 4-4" />
+            </svg>
+            <span>Completa</span>
+          </button>
+          <button class="preset-chip preset-chip--rose" data-preset="none" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9" />
+              <path d="m15 9-6 6M9 9l6 6" />
+            </svg>
+            <span>Desmarcar</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Glass Workspace -->
+    <main class="workspace">
+      <header class="topbar">
+        <nav class="filter-tabs glass-pill" id="filterTabs" role="tablist" aria-label="Categorias de otimização">
+          <div class="tab-glider" id="tabGlider" aria-hidden="true"></div>
+          <button class="tab-pill is-active" data-filter="ALL" data-cat="all" type="button">
+            Todas <span class="tab-count" id="countAll">16</span>
+          </button>
+          <button class="tab-pill" data-filter="Limpeza" data-cat="limpeza" type="button">
+            Limpeza <span class="tab-count" id="countLimpeza">7</span>
+          </button>
+          <button class="tab-pill" data-filter="Rede" data-cat="rede" type="button">
+            Rede <span class="tab-count" id="countRede">4</span>
+          </button>
+          <button class="tab-pill" data-filter="Sistema e Disco" data-cat="sistema" type="button">
+            Sistema e Disco <span class="tab-count" id="countSistema">5</span>
+          </button>
+        </nav>
+
+        <div class="topbar-right">
+          <span class="active-summary" id="activeSummary">0 de 16 ativadas</span>
+          <div class="admin-pill" id="adminBadge">
+            <span class="dot"></span>
+            <span id="adminBadgeText">Modo Padrão</span>
+          </div>
+          <button class="btn btn-elevate" id="btnElevate" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            </svg>
+            <span>Executar como Admin</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Insight / Notice Banner -->
+      <div class="insight-banner" id="insightBanner" hidden>
+        <div class="insight-icon" id="insightIcon"></div>
+        <div class="insight-text" id="insightText"></div>
+      </div>
+
+      <!-- Scrollable Modules Feed -->
+      <section class="modules-scroll" id="modulesList" aria-label="Módulos de otimização"></section>
+
+      <!-- Floating Liquid Glass Bottom Dock -->
+      <footer class="footer-dock glass-panel">
+        <div class="progress-row">
+          <div class="progress-rail">
+            <div class="progress-fill" id="globalProgress"></div>
+          </div>
+          <span class="progress-pct" id="progressPct">0%</span>
+        </div>
+        <div class="footer-bar">
+          <div class="status-wrap">
+            <span class="status-pulse" id="statusPulse"></span>
+            <span class="status-text" id="statusText">Pronto.</span>
+          </div>
+          <button class="btn-console" id="btnToggleConsole" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="4 17 10 11 4 5" />
+              <line x1="12" y1="19" x2="20" y2="19" />
+            </svg>
+            <span>Console</span>
+            <span class="console-badge" id="consoleCount">0</span>
+          </button>
+        </div>
+
+        <div class="console-drawer" id="consoleDrawer" hidden>
+          <div class="console-toolbar">
+            <span>SAÍDA EM TEMPO REAL</span>
+            <div class="console-actions">
+              <button class="btn-mini" id="btnCopyLog" type="button">Copiar</button>
+              <button class="btn-mini" id="btnClearLog" type="button">Limpar</button>
+            </div>
+          </div>
+          <div class="console-output" id="consoleOutput"></div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Liquid Glass Modal -->
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header">
+        <div class="modal-icon" id="modalIcon"></div>
+        <div>
+          <h2 id="modalTitle">Confirmação</h2>
+          <p id="modalSubtitle"></p>
+        </div>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-actions" id="modalActions"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

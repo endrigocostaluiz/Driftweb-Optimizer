@@ -1,0 +1,682 @@
+"""Thread-safe application controller bridging system tasks and the web UI via SSE."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+import queue
+import re
+import threading
+from typing import Any
+
+from . import APP_NAME, APP_VERSION
+from .config import AppConfig, ConfigStore
+from .models import OptimizationTask, ScanMetrics, SystemSnapshot, TaskCategory, TaskResult, TaskStatus
+from .registry_cleaner import RegistryCleaner
+from .system_info import (
+    SystemInspector,
+    format_bytes,
+    is_admin,
+    query_recycle_bin,
+    relaunch_as_admin,
+    scan_directories,
+)
+from .tasks import TaskRegistry, TaskRunner
+
+_CLI_PERCENT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
+
+
+def parse_cli_percent(line: str) -> float | None:
+    """Extract a percentage value (0..100) from Windows CLI progress output."""
+    if not isinstance(line, str) or "%" not in line:
+        return None
+    match = _CLI_PERCENT_RE.search(line)
+    if not match:
+        return None
+    try:
+        val = float(match.group(1).replace(",", "."))
+    except ValueError:
+        return None
+    return max(0.0, min(100.0, val))
+
+
+class OptimizerController:
+    """Coordinates scans, toggles, presets, execution, and SSE event broadcasting."""
+
+    def __init__(
+        self,
+        config_store: ConfigStore | None = None,
+        entry_script: Path | None = None,
+    ) -> None:
+        self.tasks: list[OptimizationTask] = TaskRegistry.get_tasks()
+        self.task_map: dict[str, OptimizationTask] = {t.id: t for t in self.tasks}
+        self.defaults: dict[str, bool] = {t.id: t.default_enabled for t in self.tasks}
+        self.config_store = config_store or ConfigStore()
+        self.app_config: AppConfig = self.config_store.load(self.defaults)
+        self.entry_script = entry_script or (
+            Path(__file__).resolve().parent.parent / "Driftweb Optimizer.pyw"
+        )
+
+        self.runner = TaskRunner()
+        self.is_admin: bool = is_admin()
+
+        self._lock = threading.RLock()
+        self._cancel_event = threading.Event()
+        self._busy_mode: str = "idle"  # "idle" | "scanning" | "running"
+        self._has_session_scan: bool = False
+        self._progress: float = 0.0
+        self._status_message: str = "Pronto. Clique em Analisar Sistema ou Otimizar Agora."
+        self._scan_results: dict[str, ScanMetrics] = {}
+        self._task_statuses: dict[str, TaskStatus] = {t.id: TaskStatus.IDLE for t in self.tasks}
+        self._task_details: dict[str, str] = {}
+        self._snapshot: SystemSnapshot = SystemInspector.build_snapshot()
+        self._logs: list[dict[str, str]] = []
+        self._last_summary: dict[str, Any] | None = None
+
+        self._subscribers_lock = threading.Lock()
+        self._subscribers: set[queue.Queue[tuple[str, dict[str, Any]]]] = set()
+
+    # ------------------------------------------------------------------ Pub/Sub
+    def subscribe(self) -> queue.Queue[tuple[str, dict[str, Any]]]:
+        q: queue.Queue[tuple[str, dict[str, Any]]] = queue.Queue(maxsize=256)
+        with self._subscribers_lock:
+            self._subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q: queue.Queue[tuple[str, dict[str, Any]]]) -> None:
+        with self._subscribers_lock:
+            self._subscribers.discard(q)
+
+    def _publish(self, event_type: str, payload: dict[str, Any]) -> None:
+        with self._subscribers_lock:
+            targets = list(self._subscribers)
+        for q in targets:
+            try:
+                q.put_nowait((event_type, payload))
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                    q.put_nowait((event_type, payload))
+                except queue.Empty:
+                    pass
+
+    # ------------------------------------------------------------------ Serialization
+    def _serialize_snapshot(self, snap: SystemSnapshot) -> dict[str, Any]:
+        data = asdict(snap)
+        data["disk_used_fmt"] = format_bytes(snap.disk_used)
+        data["disk_total_fmt"] = format_bytes(snap.disk_total)
+        data["ram_used_fmt"] = format_bytes(snap.ram_used)
+        data["ram_total_fmt"] = format_bytes(snap.ram_total)
+        data["reclaimable_fmt"] = format_bytes(snap.total_reclaimable_bytes)
+        return data
+
+    def _serialize_scan(self, task_id: str, metrics: ScanMetrics | None) -> dict[str, Any] | None:
+        if metrics is None:
+            return None
+        return {
+            "task_id": task_id,
+            "exists": metrics.exists,
+            "total_bytes": metrics.total_bytes,
+            "total_fmt": format_bytes(metrics.total_bytes),
+            "file_count": metrics.file_count,
+            "inaccessible_count": metrics.inaccessible_count,
+        }
+
+    def get_state(self) -> dict[str, Any]:
+        with self._lock:
+            tasks_payload = []
+            for t in self.tasks:
+                tasks_payload.append(
+                    {
+                        "id": t.id,
+                        "title": t.title,
+                        "description": t.description,
+                        "benefit": t.benefit,
+                        "command_hint": t.command_hint,
+                        "category": t.category.value,
+                        "default_enabled": t.default_enabled,
+                        "requires_admin": t.requires_admin,
+                        "badge_text": t.badge_text,
+                        "badge_tone": t.badge_tone,
+                        "is_analyzable": t.is_analyzable,
+                        "requires_reboot": t.requires_reboot,
+                        "is_disruptive": t.is_disruptive,
+                        "enabled": bool(self.app_config.toggles.get(t.id, t.default_enabled)),
+                        "status": self._task_statuses.get(t.id, TaskStatus.IDLE).value,
+                        "status_key": self._task_statuses.get(t.id, TaskStatus.IDLE).name.lower(),
+                        "detail": self._task_details.get(t.id, ""),
+                        "scan": self._serialize_scan(t.id, self._scan_results.get(t.id)),
+                    }
+                )
+
+            return {
+                "app_name": APP_NAME,
+                "app_version": APP_VERSION,
+                "is_admin": self.is_admin,
+                "busy_mode": self._busy_mode,
+                "has_session_scan": self._has_session_scan,
+                "progress": round(self._progress, 1),
+                "status_message": self._status_message,
+                "toggles": dict(self.app_config.toggles),
+                "last_scan_at": self.app_config.last_scan_at,
+                "last_clean_at": self.app_config.last_clean_at,
+                "last_freed_bytes": self.app_config.last_freed_bytes,
+                "last_freed_fmt": format_bytes(self.app_config.last_freed_bytes)
+                if self.app_config.last_clean_at
+                else "",
+                "snapshot": self._serialize_snapshot(self._snapshot),
+                "tasks": tasks_payload,
+                "logs": list(self._logs),
+                "last_summary": self._last_summary,
+            }
+
+    # ------------------------------------------------------------------ Logging
+    def _append_log(self, text: str, level: str = "info") -> None:
+        entry = {
+            "time": datetime.now().strftime("%H:%M:%S"),
+            "text": text,
+            "level": level,
+        }
+        with self._lock:
+            self._logs.append(entry)
+            if len(self._logs) > 600:
+                self._logs = self._logs[-600:]
+        self._publish("log", entry)
+
+    def clear_logs(self) -> None:
+        with self._lock:
+            self._logs.clear()
+        self._publish("logs_cleared", {})
+
+    # ------------------------------------------------------------------ Toggles & Presets
+    def set_toggle(self, task_id: str, enabled: bool) -> dict[str, Any]:
+        with self._lock:
+            if task_id not in self.task_map:
+                raise KeyError(f"Unknown task_id: {task_id}")
+            if self._busy_mode != "idle":
+                return {"ok": False, "reason": "busy", "toggles": dict(self.app_config.toggles)}
+            self.app_config.toggles[task_id] = bool(enabled)
+            self.config_store.save(self.app_config)
+            toggles = dict(self.app_config.toggles)
+        self._publish("toggles", {"toggles": toggles})
+        return {"ok": True, "toggles": toggles}
+
+    def apply_preset(self, preset: str) -> dict[str, Any]:
+        with self._lock:
+            if self._busy_mode != "idle":
+                return {"ok": False, "reason": "busy", "toggles": dict(self.app_config.toggles)}
+            for task in self.tasks:
+                if preset == "quick":
+                    val = task.id in (
+                        "nvidia_cache",
+                        "directx_cache",
+                        "user_temp",
+                        "windows_temp",
+                        "crash_reports",
+                        "flush_dns",
+                    )
+                elif preset == "network":
+                    val = task.category == TaskCategory.REDE
+                elif preset == "full":
+                    val = True
+                elif preset == "none":
+                    val = False
+                else:
+                    raise ValueError(f"Unknown preset: {preset}")
+                self.app_config.toggles[task.id] = val
+            self.config_store.save(self.app_config)
+            toggles = dict(self.app_config.toggles)
+            count = sum(1 for v in toggles.values() if v)
+            self._status_message = f"Perfil aplicado: {count} de {len(self.tasks)} módulos ativados."
+            status_msg = self._status_message
+
+        self._publish("toggles", {"toggles": toggles, "status_message": status_msg})
+        return {"ok": True, "toggles": toggles}
+
+    # ------------------------------------------------------------------ Scan
+    def start_scan(self) -> bool:
+        with self._lock:
+            if self._busy_mode != "idle":
+                return False
+            self._busy_mode = "scanning"
+            self._cancel_event.clear()
+            self._progress = 15.0
+            self._status_message = "Analisando pastas temporárias, caches e telemetria..."
+            for task in self.tasks:
+                if task.is_analyzable:
+                    self._task_statuses[task.id] = TaskStatus.SCANNING
+                    self._task_details[task.id] = ""
+
+        self._publish(
+            "state",
+            {
+                "busy_mode": "scanning",
+                "progress": 15.0,
+                "status_message": self._status_message,
+                "task_statuses": {
+                    t.id: {
+                        "status": self._task_statuses[t.id].value,
+                        "status_key": self._task_statuses[t.id].name.lower(),
+                        "detail": self._task_details.get(t.id, ""),
+                    }
+                    for t in self.tasks
+                },
+            },
+        )
+        self._append_log("=== Iniciando análise do sistema ===", level="accent")
+
+        threading.Thread(target=self._scan_worker, daemon=True).start()
+        return True
+
+    def _scan_worker(self) -> None:
+        analyzable_total = max(1, sum(1 for t in self.tasks if t.is_analyzable))
+        scanned_analyzable = 0
+        current_scan_ctx: dict[str, Any] = {"idx": 0, "total": analyzable_total, "title": ""}
+        completed_bytes_map: dict[str, int] = {}
+        completed_files_map: dict[str, int] = {}
+
+        def on_task_scan_start(task: OptimizationTask, idx: int, total: int) -> None:
+            current_scan_ctx["idx"] = idx
+            current_scan_ctx["total"] = total
+            current_scan_ctx["title"] = task.title
+            msg = f"Analisando [{idx}/{total}]: {task.title}..."
+            with self._lock:
+                self._status_message = msg
+                prog = 10.0 + ((idx - 1) / max(1, total)) * 82.0
+                self._progress = prog
+            self._publish(
+                "task_scan_start",
+                {
+                    "task_id": task.id,
+                    "title": task.title,
+                    "idx": idx,
+                    "total": total,
+                    "status": TaskStatus.SCANNING.value,
+                    "status_key": TaskStatus.SCANNING.name.lower(),
+                    "status_message": msg,
+                    "progress": round(prog, 1),
+                },
+            )
+
+        def on_task_scan_progress(task_id: str, file_count: int, total_bytes: int) -> None:
+            idx = current_scan_ctx["idx"]
+            total = current_scan_ctx["total"]
+            title = current_scan_ctx["title"]
+            fmt = format_bytes(total_bytes)
+            msg = f"Analisando [{idx}/{total}]: {title} ({file_count} arqs • {fmt})..."
+            running_bytes = total_bytes + sum(
+                b for tid, b in completed_bytes_map.items() if tid != task_id and tid != "registry_cleanup"
+            )
+            running_files = file_count + sum(
+                c for tid, c in completed_files_map.items() if tid != task_id and tid != "registry_cleanup"
+            )
+            base = 10.0 + ((idx - 1) / max(1, total)) * 85.0
+            slice_w = 85.0 / max(1, total)
+            sub = min(0.92, file_count / (file_count + 2000.0))
+            candidate_prog = base + slice_w * sub
+            with self._lock:
+                self._status_message = msg
+                self._progress = max(self._progress, candidate_prog)
+                prog = self._progress
+            self._publish(
+                "task_scan_progress",
+                {
+                    "task_id": task_id,
+                    "file_count": file_count,
+                    "total_bytes": total_bytes,
+                    "total_fmt": fmt,
+                    "running_reclaimable_bytes": running_bytes,
+                    "running_reclaimable_fmt": format_bytes(running_bytes),
+                    "running_reclaimable_files": running_files,
+                    "status_message": msg,
+                    "progress": round(prog, 1),
+                },
+            )
+
+        def on_task_scanned(task_id: str, metrics: ScanMetrics) -> None:
+            nonlocal scanned_analyzable
+            task = self.task_map[task_id]
+            if task.is_analyzable:
+                scanned_analyzable += 1
+                completed_bytes_map[task_id] = metrics.total_bytes
+                completed_files_map[task_id] = metrics.file_count
+            with self._lock:
+                self._scan_results[task_id] = metrics
+                self._task_statuses[task_id] = (
+                    TaskStatus.CANCELLED if self._cancel_event.is_set() else TaskStatus.READY
+                )
+                if task.is_analyzable:
+                    self._progress = max(
+                        self._progress,
+                        10.0 + (scanned_analyzable / analyzable_total) * 85.0,
+                    )
+                prog = self._progress
+                serialized = self._serialize_scan(task_id, metrics)
+                status_enum = self._task_statuses[task_id]
+
+            self._publish(
+                "task_scan",
+                {
+                    "task_id": task_id,
+                    "status": status_enum.value,
+                    "status_key": status_enum.name.lower(),
+                    "scan": serialized,
+                    "progress": round(prog, 1),
+                },
+            )
+
+        def on_done(results: dict[str, ScanMetrics]) -> None:
+            if self._cancel_event.is_set():
+                msg = "Análise cancelada pelo usuário."
+                with self._lock:
+                    for t in self.tasks:
+                        if self._task_statuses.get(t.id) == TaskStatus.SCANNING:
+                            self._task_statuses[t.id] = TaskStatus.CANCELLED
+                    self._busy_mode = "idle"
+                    self._progress = 0.0
+                    self._status_message = msg
+                    statuses_payload = {
+                        t.id: {
+                            "status": self._task_statuses[t.id].value,
+                            "status_key": self._task_statuses[t.id].name.lower(),
+                        }
+                        for t in self.tasks
+                    }
+                self._append_log(msg, level="warning")
+                self._publish(
+                    "scan_cancelled",
+                    {
+                        "busy_mode": "idle",
+                        "progress": 0.0,
+                        "status_message": msg,
+                        "task_statuses": statuses_payload,
+                    },
+                )
+                return
+
+            total_bytes = sum(
+                m.total_bytes for tid, m in results.items() if tid != "registry_cleanup"
+            )
+            total_files = sum(
+                m.file_count for tid, m in results.items() if tid != "registry_cleanup"
+            )
+            snap = SystemInspector.build_snapshot(
+                reclaimable_bytes=total_bytes,
+                reclaimable_files=total_files,
+            )
+            msg = (
+                f"Análise concluída: {format_bytes(total_bytes)} em {total_files} arquivos recuperáveis "
+                f"• Saúde {snap.health_score}/100 ({snap.health_label})."
+            )
+            with self._lock:
+                self.app_config.last_scan_at = datetime.now().strftime("%d/%m %H:%M")
+                self.config_store.save(self.app_config)
+                self._snapshot = snap
+                self._has_session_scan = True
+                self._busy_mode = "idle"
+                self._progress = 100.0
+                self._status_message = msg
+                snap_payload = self._serialize_snapshot(snap)
+                last_scan = self.app_config.last_scan_at
+
+            self._append_log(msg, level="success")
+            self._publish(
+                "scan_done",
+                {
+                    "busy_mode": "idle",
+                    "has_session_scan": True,
+                    "progress": 100.0,
+                    "status_message": msg,
+                    "snapshot": snap_payload,
+                    "last_scan_at": last_scan,
+                },
+            )
+
+        self.runner.scan_all(
+            tasks=self.tasks,
+            cancel_event=self._cancel_event,
+            on_task_scanned=on_task_scanned,
+            on_done=on_done,
+            on_task_scan_start=on_task_scan_start,
+            on_task_scan_progress=on_task_scan_progress,
+        )
+
+    # ------------------------------------------------------------------ Run
+    def start_run(self, skip_admin: bool = False) -> dict[str, Any]:
+        with self._lock:
+            if self._busy_mode != "idle":
+                return {"started": False, "reason": "busy"}
+            selected = [
+                t
+                for t in self.tasks
+                if self.app_config.toggles.get(t.id, False)
+                and (not skip_admin or not t.requires_admin or self.is_admin)
+            ]
+            if not selected:
+                return {"started": False, "reason": "empty"}
+
+            self._busy_mode = "running"
+            self._cancel_event.clear()
+            self._progress = 2.0
+            self._last_summary = None
+            self._status_message = f"Preparando {len(selected)} módulos..."
+            for t in selected:
+                self._task_statuses[t.id] = TaskStatus.IDLE
+                self._task_details[t.id] = ""
+
+        self._publish(
+            "state",
+            {
+                "busy_mode": "running",
+                "progress": 2.0,
+                "status_message": self._status_message,
+                "task_statuses": {
+                    t.id: {
+                        "status": self._task_statuses[t.id].value,
+                        "status_key": self._task_statuses[t.id].name.lower(),
+                        "detail": self._task_details.get(t.id, ""),
+                    }
+                    for t in self.tasks
+                },
+            },
+        )
+        self._append_log("=== Iniciando otimização ===", level="accent")
+
+        threading.Thread(
+            target=self._run_worker,
+            args=(selected,),
+            daemon=True,
+        ).start()
+        return {"started": True, "count": len(selected)}
+
+    def _run_worker(self, selected: list[OptimizationTask]) -> None:
+        run_ctx: dict[str, int] = {"idx": 1, "total": max(1, len(selected))}
+
+        def on_task_start(task: OptimizationTask, idx: int, total: int) -> None:
+            run_ctx["idx"] = idx
+            run_ctx["total"] = max(1, total)
+            msg = f"Executando [{idx}/{total}]: {task.title}..."
+            base_prog = ((idx - 1) / max(1, total)) * 100.0
+            with self._lock:
+                self._task_statuses[task.id] = TaskStatus.RUNNING
+                self._status_message = msg
+                self._progress = max(self._progress, base_prog)
+            self._publish(
+                "task_start",
+                {
+                    "task_id": task.id,
+                    "idx": idx,
+                    "total": total,
+                    "status": TaskStatus.RUNNING.value,
+                    "status_key": TaskStatus.RUNNING.name.lower(),
+                    "status_message": msg,
+                },
+            )
+
+        def on_task_done(result: TaskResult, idx: int, total: int) -> None:
+            pct = round((idx / max(total, 1)) * 100.0, 1)
+            with self._lock:
+                self._task_statuses[result.task_id] = result.status
+                self._task_details[result.task_id] = result.message
+                self._progress = pct
+            self._publish(
+                "task_done",
+                {
+                    "task_id": result.task_id,
+                    "status": result.status.value,
+                    "status_key": result.status.name.lower(),
+                    "detail": result.message,
+                    "freed_bytes": result.freed_bytes,
+                    "progress": pct,
+                },
+            )
+
+        def on_log(line: str) -> None:
+            lower = line.lower()
+            lvl = "info"
+            if "erro" in lower or "falh" in lower or "negado" in lower:
+                lvl = "error"
+            elif "conclu" in lower or "liberados" in lower or "sucesso" in lower:
+                lvl = "success"
+            elif line.startswith("---"):
+                lvl = "accent"
+            self._append_log(line, level=lvl)
+
+            cli_pct = parse_cli_percent(line)
+            if cli_pct is not None:
+                idx = run_ctx["idx"]
+                total = run_ctx["total"]
+                base = ((idx - 1) / total) * 100.0
+                slice_w = 100.0 / total
+                mapped = base + slice_w * (cli_pct / 100.0)
+                with self._lock:
+                    if mapped > self._progress:
+                        self._progress = mapped
+                        prog_val = round(self._progress, 1)
+                    else:
+                        prog_val = None
+                if prog_val is not None:
+                    self._publish("progress", {"progress": prog_val})
+
+        def on_all_done(results: list[TaskResult]) -> None:
+            freed_total = sum(r.freed_bytes for r in results)
+            done_count = sum(1 for r in results if r.status == TaskStatus.DONE)
+            err_count = sum(1 for r in results if r.status == TaskStatus.ERROR)
+            admin_skipped = sum(1 for r in results if r.status == TaskStatus.REQUIRES_ADMIN)
+            cancelled_count = sum(1 for r in results if r.status == TaskStatus.CANCELLED)
+            needs_reboot = any(r.requires_reboot for r in results)
+
+            summary_text = (
+                f"Otimização finalizada: {done_count} concluídas, "
+                f"{format_bytes(freed_total)} liberados"
+            )
+            if admin_skipped:
+                summary_text += f", {admin_skipped} requerem Admin"
+            if err_count:
+                summary_text += f", {err_count} com erro"
+            if cancelled_count:
+                summary_text += f", {cancelled_count} canceladas"
+            summary_text += "."
+
+            summary_payload = {
+                "text": summary_text,
+                "freed_bytes": freed_total,
+                "freed_fmt": format_bytes(freed_total),
+                "done_count": done_count,
+                "err_count": err_count,
+                "admin_skipped": admin_skipped,
+                "cancelled_count": cancelled_count,
+                "needs_reboot": needs_reboot,
+            }
+
+            with self._lock:
+                self.app_config.last_clean_at = datetime.now().strftime("%d/%m %H:%M")
+                self.app_config.last_freed_bytes = freed_total
+                self.config_store.save(self.app_config)
+                self._busy_mode = "idle"
+                self._progress = 100.0
+                self._status_message = summary_text
+                self._last_summary = summary_payload
+                last_clean = self.app_config.last_clean_at
+
+            self._append_log(f"=== {summary_text} ===", level="success")
+            self._publish(
+                "run_done",
+                {
+                    "busy_mode": "idle",
+                    "progress": 100.0,
+                    "status_message": summary_text,
+                    "last_clean_at": last_clean,
+                    "last_freed_bytes": freed_total,
+                    "last_freed_fmt": format_bytes(freed_total),
+                    "summary": summary_payload,
+                },
+            )
+
+            # Refresh reclaimable metrics quietly in background right after cleanup
+            self._refresh_scan_after_run()
+
+        self.runner.run_selected(
+            tasks=selected,
+            admin_mode=self.is_admin,
+            cancel_event=self._cancel_event,
+            on_task_start=on_task_start,
+            on_task_done=on_task_done,
+            on_log=on_log,
+            on_all_done=on_all_done,
+        )
+
+    def _refresh_scan_after_run(self) -> None:
+        fresh_results: dict[str, ScanMetrics] = {}
+        for task in self.tasks:
+            if task.is_analyzable:
+                if task.id == "recycle_bin":
+                    metrics = query_recycle_bin()
+                elif task.id == "registry_cleanup":
+                    issues = RegistryCleaner().scan()
+                    metrics = ScanMetrics(exists=True, total_bytes=0, file_count=len(issues))
+                else:
+                    metrics = scan_directories(TaskRegistry.get_target_paths(task.id))
+                fresh_results[task.id] = metrics
+                with self._lock:
+                    self._scan_results[task.id] = metrics
+                self._publish(
+                    "task_scan",
+                    {
+                        "task_id": task.id,
+                        "status": self._task_statuses[task.id].value,
+                        "status_key": self._task_statuses[task.id].name.lower(),
+                        "scan": self._serialize_scan(task.id, metrics),
+                        "progress": 100.0,
+                    },
+                )
+        total_bytes = sum(
+            m.total_bytes for tid, m in fresh_results.items() if tid != "registry_cleanup"
+        )
+        total_files = sum(
+            m.file_count for tid, m in fresh_results.items() if tid != "registry_cleanup"
+        )
+        snap = SystemInspector.build_snapshot(total_bytes, total_files)
+        with self._lock:
+            self._snapshot = snap
+            self._has_session_scan = True
+            snap_payload = self._serialize_snapshot(snap)
+        self._publish("snapshot", {"snapshot": snap_payload})
+
+    # ------------------------------------------------------------------ Control
+    def cancel(self) -> bool:
+        with self._lock:
+            if self._busy_mode == "idle":
+                return False
+            self._status_message = "Cancelando operação atual com segurança..."
+        self._cancel_event.set()
+        self.runner.terminate_active()
+        self._append_log("Solicitação de cancelamento enviada...", level="warning")
+        self._publish("status", {"status_message": self._status_message})
+        return True
+
+    def elevate(self) -> bool:
+        with self._lock:
+            self.config_store.save(self.app_config)
+        return relaunch_as_admin(self.entry_script)

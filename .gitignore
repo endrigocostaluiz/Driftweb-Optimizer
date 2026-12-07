@@ -1,0 +1,21 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments & build artifacts
+.venv/
+.venv*/
+build/
+dist/
+*.spec
+
+# Local user runtime preferences & generated binaries
+config.json
+*.exe
+logo-previews/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini

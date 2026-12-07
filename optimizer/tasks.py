@@ -1,0 +1,873 @@
+"""Task registry, Windows CLI output decoding, safe cleaning, and async execution."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import threading
+from typing import Callable
+
+from .models import OptimizationTask, ScanMetrics, TaskCategory, TaskResult, TaskStatus
+from .registry_cleaner import RegistryCleaner
+from .system_info import (
+    empty_recycle_bin,
+    format_bytes,
+    is_reparse_point,
+    query_recycle_bin,
+    scan_directories,
+)
+
+LogCallback = Callable[[str], None]
+
+
+def decode_windows_output(raw: bytes) -> str:
+    """Decode Windows tool output handling UTF-16LE (sfc), UTF-8, OEM CP (850), and CP1252."""
+    if not raw:
+        return ""
+
+    # sfc /scannow emits UTF-16LE with BOM or alternating null bytes
+    if raw.startswith(b"\xff\xfe") or (len(raw) >= 4 and raw[1::2].count(0) > len(raw) // 6):
+        try:
+            return raw.decode("utf-16-le").lstrip("\ufeff")
+        except UnicodeDecodeError:
+            pass
+
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+
+    oem_cp = "cp850"
+    try:
+        cp_num = int(ctypes.windll.kernel32.GetOEMCP())
+        if cp_num > 0:
+            oem_cp = f"cp{cp_num}"
+    except (AttributeError, OSError, ValueError):
+        pass
+
+    for enc in (oem_cp, "cp850", "cp1252"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+
+    return raw.decode("cp1252", errors="replace")
+
+
+def _get_local_app_data() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+
+
+def _get_system_root() -> Path:
+    return Path(os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows")
+
+
+def _get_nvidia_cache_dirs() -> list[Path]:
+    base = _get_local_app_data() / "NVIDIA"
+    return [base / "DXCache", base / "GLCache"]
+
+
+def _get_directx_cache_dirs() -> list[Path]:
+    local = _get_local_app_data()
+    return [
+        local / "D3DSCache",
+        local / "AMD" / "DxCache",
+        local / "AMD" / "GLCache",
+    ]
+
+
+def _get_windows_temp_dirs() -> list[Path]:
+    return [_get_system_root() / "Temp"]
+
+
+def _get_user_temp_dirs() -> list[Path]:
+    temp_dir = os.environ.get("TEMP") or os.environ.get("TMP") or tempfile.gettempdir()
+    return [Path(temp_dir)]
+
+
+def _get_crash_report_dirs() -> list[Path]:
+    local = _get_local_app_data()
+    prog_data = Path(os.environ.get("ProgramData") or r"C:\ProgramData")
+    return [
+        local / "CrashDumps",
+        prog_data / "Microsoft" / "Windows" / "WER" / "ReportArchive",
+        prog_data / "Microsoft" / "Windows" / "WER" / "ReportQueue",
+    ]
+
+
+def _get_windows_update_cache_dirs() -> list[Path]:
+    return [_get_system_root() / "SoftwareDistribution" / "Download"]
+
+
+class TaskRegistry:
+    """Provides all 15 optimization & cleanup modules and their target paths."""
+
+    @staticmethod
+    def get_tasks() -> list[OptimizationTask]:
+        return [
+            # ---------------- Limpeza (7) ----------------
+            OptimizationTask(
+                id="nvidia_cache",
+                title="Cache de Shaders NVIDIA",
+                description="Remove shaders compilados antigos das pastas DXCache e GLCache da NVIDIA.",
+                benefit="Evita travamentos (stuttering) em jogos após atualizar driver e libera espaço.",
+                command_hint=r"%LOCALAPPDATA%\NVIDIA\DXCache e GLCache",
+                category=TaskCategory.LIMPEZA,
+                default_enabled=True,
+                requires_admin=False,
+                badge_text="Seguro",
+                badge_tone="accent",
+                is_analyzable=True,
+            ),
+            OptimizationTask(
+                id="directx_cache",
+                title="Cache de Shaders DirectX e AMD",
+                description="Limpa caches gráficos D3DSCache do Windows e shaders compilados AMD.",
+                benefit="Reduz engasgos gráficos e remove arquivos antigos de renderização.",
+                command_hint=r"%LOCALAPPDATA%\D3DSCache e AMD\DxCache",
+                category=TaskCategory.LIMPEZA,
+                default_enabled=True,
+                requires_admin=False,
+                badge_text="Seguro",
+                badge_tone="accent",
+                is_analyzable=True,
+            ),
+            OptimizationTask(
+                id="user_temp",
+                title="Temporários do Usuário",
+                description="Apaga restos de instaladores e arquivos temporários da pasta %TEMP%.",
+                benefit="Recupera gigabytes ocupados sem risco aos seus arquivos pessoais.",
+                command_hint="%TEMP%",
+                category=TaskCategory.LIMPEZA,
+                default_enabled=True,
+                requires_admin=False,
+                badge_text="Seguro",
+                badge_tone="accent",
+                is_analyzable=True,
+            ),
+            OptimizationTask(
+                id="windows_temp",
+                title="Temporários do Windows",
+                description="Remove arquivos temporários acumulados pelo sistema em C:\\Windows\\Temp.",
+                benefit="Libera espaço extra no disco principal e mantém o sistema enxuto.",
+                command_hint=r"%SYSTEMROOT%\Temp",
+                category=TaskCategory.LIMPEZA,
+                default_enabled=True,
+                requires_admin=True,
+                badge_text="Seguro",
+                badge_tone="accent",
+                is_analyzable=True,
+            ),
+            OptimizationTask(
+                id="crash_reports",
+                title="Relatórios de Erro e Dumps",
+                description="Exclui dumps de memória e relatórios antigos do Windows Error Reporting.",
+                benefit="Elimina arquivos pesados gerados por travamentos antigos de aplicativos.",
+                command_hint=r"%LOCALAPPDATA%\CrashDumps e WER",
+                category=TaskCategory.LIMPEZA,
+                default_enabled=True,
+                requires_admin=False,
+                badge_text="Seguro",
+                badge_tone="accent",
+                is_analyzable=True,
+            ),
+            OptimizationTask(
+                id="windows_update_cache",
+                title="Cache do Windows Update",
+                description="Limpa pacotes já baixados em SoftwareDistribution\\Download.",
+                benefit="Recupera vários GB no disco C: e destrava atualizações pendentes.",
+                command_hint=r"%SYSTEMROOT%\SoftwareDistribution\Download",
+                category=TaskCategory.LIMPEZA,
+                default_enabled=False,
+                requires_admin=True,
+                badge_text="Libera espaço",
+                badge_tone="info",
+                is_analyzable=True,
+            ),
+            OptimizationTask(
+                id="recycle_bin",
+                title="Esvaziar Lixeira",
+                description="Remove permanentemente todos os arquivos descartados na Lixeira do Windows.",
+                benefit="Devolve espaço real ao disco imediatamente com um único clique.",
+                command_hint="Lixeira do Windows",
+                category=TaskCategory.LIMPEZA,
+                default_enabled=False,
+                requires_admin=False,
+                badge_text="Permanente",
+                badge_tone="warning",
+                is_analyzable=True,
+                is_disruptive=True,
+            ),
+            # ---------------- Rede (4) ----------------
+            OptimizationTask(
+                id="flush_dns",
+                title="Limpar Cache DNS",
+                description="Descarta entradas antigas de endereços web armazenadas no Windows.",
+                benefit="Corrige sites que não carregam ou apontam para servidores desatualizados.",
+                command_hint="ipconfig /flushdns",
+                category=TaskCategory.REDE,
+                default_enabled=True,
+                requires_admin=False,
+                badge_text="Seguro",
+                badge_tone="accent",
+                is_analyzable=False,
+            ),
+            OptimizationTask(
+                id="arp_cache",
+                title="Limpar Cache ARP de Rede",
+                description="Remove a tabela local que associa endereços IP a MACs da rede.",
+                benefit="Resolve conflitos de IP na rede local e melhora o roteamento no Wi-Fi/cabo.",
+                command_hint="netsh interface ip delete arpcache",
+                category=TaskCategory.REDE,
+                default_enabled=False,
+                requires_admin=True,
+                badge_text="Rápido",
+                badge_tone="info",
+                is_analyzable=False,
+            ),
+            OptimizationTask(
+                id="renew_ip",
+                title="Renovar Endereço IP",
+                description="Libera o IP atual e solicita um novo endereço ao roteador/DHCP.",
+                benefit="Restabelece conexão instável, quedas rápidas ou conflito de IP.",
+                command_hint="ipconfig /release -> ipconfig /renew",
+                category=TaskCategory.REDE,
+                default_enabled=False,
+                requires_admin=True,
+                badge_text="Reinicia rede",
+                badge_tone="warning",
+                is_analyzable=False,
+                is_disruptive=True,
+            ),
+            OptimizationTask(
+                id="winsock_reset",
+                title="Resetar Catálogo Winsock",
+                description="Restaura a pilha de sockets e rede do Windows para o padrão de fábrica.",
+                benefit="Resolve falhas profundas de conexão causadas por VPNs ou proxies antigos.",
+                command_hint="netsh winsock reset",
+                category=TaskCategory.REDE,
+                default_enabled=False,
+                requires_admin=True,
+                badge_text="Requer reinício",
+                badge_tone="warning",
+                is_analyzable=False,
+                requires_reboot=True,
+                is_disruptive=True,
+            ),
+            # ---------------- Sistema e Disco (4) ----------------
+            OptimizationTask(
+                id="dism_component_cleanup",
+                title="Limpar Componentes Antigos (WinSxS)",
+                description="Remove versões obsoletas de atualizações acumuladas na pasta WinSxS.",
+                benefit="Reduz o tamanho do Windows em C: sem afetar atualizações instaladas.",
+                command_hint="DISM /online /cleanup-image /startcomponentcleanup",
+                category=TaskCategory.SISTEMA,
+                default_enabled=False,
+                requires_admin=True,
+                badge_text="Espaço em C:",
+                badge_tone="info",
+                is_analyzable=False,
+                is_disruptive=True,
+            ),
+            OptimizationTask(
+                id="dism_restore",
+                title="Reparar Imagem do Windows (DISM)",
+                description="Verifica e baixa arquivos íntegros para corrigir a imagem do sistema.",
+                benefit="Corrige erros ocultos do Windows Update e falhas estruturais do sistema.",
+                command_hint="DISM /online /cleanup-image /restorehealth",
+                category=TaskCategory.SISTEMA,
+                default_enabled=False,
+                requires_admin=True,
+                badge_text="Demorado",
+                badge_tone="info",
+                is_analyzable=False,
+                is_disruptive=True,
+            ),
+            OptimizationTask(
+                id="sfc_scan",
+                title="Verificar Arquivos do Sistema (SFC)",
+                description="Escaneia e substitui arquivos protegidos do Windows corrompidos.",
+                benefit="Previne telas azuis, travamentos e erros em recursos nativos.",
+                command_hint="sfc /scannow",
+                category=TaskCategory.SISTEMA,
+                default_enabled=False,
+                requires_admin=True,
+                badge_text="Demorado",
+                badge_tone="info",
+                is_analyzable=False,
+                is_disruptive=True,
+            ),
+            OptimizationTask(
+                id="defrag_optimize",
+                title="Otimizar Unidades de Disco",
+                description="Executa TRIM automático em SSDs e desfragmentação inteligente em HDs.",
+                benefit="Mantém leitura/gravação rápida e prolonga a saúde do armazenamento.",
+                command_hint="defrag /C /O",
+                category=TaskCategory.SISTEMA,
+                default_enabled=False,
+                requires_admin=True,
+                badge_text="Demorado",
+                badge_tone="info",
+                is_analyzable=False,
+                is_disruptive=True,
+            ),
+            OptimizationTask(
+                id="registry_cleanup",
+                title="Limpar Erros do Registro (Seguro)",
+                description="Remove entradas órfãs de programas desinstalados (Inicialização, Compatibilidade e MuiCache) com backup .reg automático.",
+                benefit="Elimina buscas por programas inexistentes no login e no Explorer, com backup pronto para restaurar.",
+                command_hint="HKCU (Run, AppCompat, MuiCache) + Backup .reg",
+                category=TaskCategory.SISTEMA,
+                default_enabled=False,
+                requires_admin=False,
+                badge_text="Com backup .reg",
+                badge_tone="accent",
+                is_analyzable=True,
+                is_disruptive=True,
+            ),
+        ]
+
+    @staticmethod
+    def get_target_paths(task_id: str) -> list[Path]:
+        mapping = {
+            "nvidia_cache": _get_nvidia_cache_dirs,
+            "directx_cache": _get_directx_cache_dirs,
+            "windows_temp": _get_windows_temp_dirs,
+            "user_temp": _get_user_temp_dirs,
+            "crash_reports": _get_crash_report_dirs,
+            "windows_update_cache": _get_windows_update_cache_dirs,
+        }
+        factory = mapping.get(task_id)
+        return factory() if factory else []
+
+
+def clean_directory_contents(
+    root_dir: Path,
+    cancel_event: threading.Event | None = None,
+    on_log: LogCallback | None = None,
+) -> tuple[int, int, int]:
+    """Delete files and child directories inside root_dir without deleting root_dir itself."""
+    if not root_dir.exists() or not root_dir.is_dir() or is_reparse_point(root_dir):
+        return 0, 0, 0
+
+    freed_bytes = 0
+    deleted_files = 0
+    skipped_files = 0
+
+    try:
+        entries = list(os.scandir(root_dir))
+    except OSError:
+        return 0, 0, 1
+
+    for entry in entries:
+        if cancel_event and cancel_event.is_set():
+            break
+
+        entry_path = Path(entry.path)
+        try:
+            if entry.is_symlink() or is_reparse_point(entry_path):
+                skipped_files += 1
+                continue
+
+            if entry.is_dir(follow_symlinks=False):
+                sub_freed, sub_del, sub_skip = clean_directory_contents(
+                    entry_path,
+                    cancel_event=cancel_event,
+                    on_log=on_log,
+                )
+                freed_bytes += sub_freed
+                deleted_files += sub_del
+                skipped_files += sub_skip
+                try:
+                    entry_path.rmdir()
+                except OSError:
+                    pass
+            elif entry.is_file(follow_symlinks=False):
+                size = 0
+                try:
+                    size = int(entry.stat(follow_symlinks=False).st_size)
+                except OSError:
+                    pass
+                try:
+                    os.chmod(entry_path, 0o666)
+                except OSError:
+                    pass
+                try:
+                    entry_path.unlink()
+                    freed_bytes += size
+                    deleted_files += 1
+                except OSError:
+                    skipped_files += 1
+        except OSError:
+            skipped_files += 1
+
+    return freed_bytes, deleted_files, skipped_files
+
+
+def run_command_streaming(
+    cmd: list[str],
+    cancel_event: threading.Event | None = None,
+    on_log: LogCallback | None = None,
+    on_proc_started: Callable[[subprocess.Popen[bytes]], None] | None = None,
+) -> int:
+    """Run a Windows CLI command hidden, streaming live output lines via on_log."""
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        creationflags=creation_flags,
+    )
+    if on_proc_started:
+        on_proc_started(proc)
+
+    def _reader() -> None:
+        assert proc.stdout is not None
+        buffer = b""
+        while True:
+            chunk = proc.stdout.read(256)
+            if not chunk:
+                break
+            buffer += chunk
+            while b"\n" in buffer or b"\r" in buffer:
+                idx_n = buffer.find(b"\n")
+                idx_r = buffer.find(b"\r")
+                indices = [i for i in (idx_n, idx_r) if i != -1]
+                cut = min(indices)
+                line_bytes = buffer[:cut]
+                if buffer[cut : cut + 2] == b"\r\n":
+                    buffer = buffer[cut + 2 :]
+                else:
+                    buffer = buffer[cut + 1 :]
+                text = decode_windows_output(line_bytes).strip()
+                if text and on_log:
+                    on_log(text)
+        if buffer:
+            text = decode_windows_output(buffer).strip()
+            if text and on_log:
+                on_log(text)
+
+    reader_thread = threading.Thread(target=_reader, daemon=True)
+    reader_thread.start()
+
+    while proc.poll() is None:
+        if cancel_event and cancel_event.is_set():
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+            break
+        reader_thread.join(timeout=0.15)
+
+    reader_thread.join(timeout=1.0)
+    return int(proc.returncode if proc.returncode is not None else -1)
+
+
+class TaskRunner:
+    """Executes read-only scans and user-selected optimization tasks."""
+
+    def __init__(self) -> None:
+        self._active_proc_lock = threading.Lock()
+        self._active_proc: subprocess.Popen[bytes] | None = None
+
+    def terminate_active(self) -> None:
+        with self._active_proc_lock:
+            proc = self._active_proc
+        if proc and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    def _set_active_proc(self, proc: subprocess.Popen[bytes] | None) -> None:
+        with self._active_proc_lock:
+            self._active_proc = proc
+
+    def scan_all(
+        self,
+        tasks: list[OptimizationTask],
+        cancel_event: threading.Event,
+        on_task_scanned: Callable[[str, ScanMetrics], None],
+        on_done: Callable[[dict[str, ScanMetrics]], None],
+        on_task_scan_start: Callable[[OptimizationTask, int, int], None] | None = None,
+        on_task_scan_progress: Callable[[str, int, int], None] | None = None,
+    ) -> None:
+        results: dict[str, ScanMetrics] = {}
+        analyzable_tasks = [t for t in tasks if t.is_analyzable]
+        analyzable_total = max(1, len(analyzable_tasks))
+        analyzable_idx = 0
+
+        for task in tasks:
+            if cancel_event.is_set():
+                break
+            if not task.is_analyzable:
+                metrics = ScanMetrics(exists=True)
+            else:
+                analyzable_idx += 1
+                if on_task_scan_start:
+                    on_task_scan_start(task, analyzable_idx, analyzable_total)
+                if task.id == "recycle_bin":
+                    metrics = query_recycle_bin()
+                elif task.id == "registry_cleanup":
+                    issues = RegistryCleaner().scan(cancel_event=cancel_event)
+                    metrics = ScanMetrics(exists=True, total_bytes=0, file_count=len(issues))
+                else:
+                    paths = TaskRegistry.get_target_paths(task.id)
+                    progress_cb = (
+                        (lambda count, total_b, tid=task.id: on_task_scan_progress(tid, count, total_b))
+                        if on_task_scan_progress
+                        else None
+                    )
+                    metrics = scan_directories(
+                        paths,
+                        cancel_event=cancel_event,
+                        on_progress=progress_cb,
+                    )
+            results[task.id] = metrics
+            on_task_scanned(task.id, metrics)
+        on_done(results)
+
+    def run_selected(
+        self,
+        tasks: list[OptimizationTask],
+        admin_mode: bool,
+        cancel_event: threading.Event,
+        on_task_start: Callable[[OptimizationTask, int, int], None],
+        on_task_done: Callable[[TaskResult, int, int], None],
+        on_log: LogCallback,
+        on_all_done: Callable[[list[TaskResult]], None],
+    ) -> None:
+        results: list[TaskResult] = []
+        total = len(tasks)
+
+        for idx, task in enumerate(tasks, start=1):
+            if cancel_event.is_set():
+                res = TaskResult(
+                    task_id=task.id,
+                    status=TaskStatus.CANCELLED,
+                    message="Cancelado pelo usuário.",
+                )
+                results.append(res)
+                on_task_done(res, idx, total)
+                continue
+
+            on_task_start(task, idx, total)
+            on_log(f"--- [{idx}/{total}] {task.title} ---")
+
+            if task.requires_admin and not admin_mode:
+                msg = "Ignorado: requer execução como Administrador."
+                on_log(msg)
+                res = TaskResult(
+                    task_id=task.id,
+                    status=TaskStatus.REQUIRES_ADMIN,
+                    message=msg,
+                )
+                results.append(res)
+                on_task_done(res, idx, total)
+                continue
+
+            res = self._execute_single(task, cancel_event, on_log)
+            results.append(res)
+            on_task_done(res, idx, total)
+
+        on_all_done(results)
+
+    def _execute_single(
+        self,
+        task: OptimizationTask,
+        cancel_event: threading.Event,
+        on_log: LogCallback,
+    ) -> TaskResult:
+        if task.id == "recycle_bin":
+            return self._run_recycle_bin(task, on_log)
+
+        if task.id == "registry_cleanup":
+            return self._run_registry_cleanup(task, cancel_event, on_log)
+
+        if task.id == "windows_update_cache":
+            return self._run_windows_update_cache(task, cancel_event, on_log)
+
+        if task.is_analyzable:
+            return self._clean_task_dirs(task, cancel_event, on_log)
+
+        if task.id == "renew_ip":
+            return self._run_renew_ip(task, cancel_event, on_log)
+
+        cmd_map = {
+            "flush_dns": ["ipconfig", "/flushdns"],
+            "arp_cache": ["netsh", "interface", "ip", "delete", "arpcache"],
+            "winsock_reset": ["netsh", "winsock", "reset"],
+            "dism_component_cleanup": ["DISM", "/online", "/cleanup-image", "/startcomponentcleanup"],
+            "dism_restore": ["DISM", "/online", "/cleanup-image", "/restorehealth"],
+            "sfc_scan": ["sfc", "/scannow"],
+            "defrag_optimize": ["defrag", "/C", "/O"],
+        }
+        cmd = cmd_map.get(task.id)
+        if not cmd:
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.ERROR,
+                message="Comando não mapeado.",
+                return_code=-1,
+            )
+
+        executable = cmd[0]
+        if shutil.which(executable) is None:
+            msg = f"Utilitário não encontrado no sistema: {executable}"
+            on_log(msg)
+            return TaskResult(task_id=task.id, status=TaskStatus.ERROR, message=msg, return_code=-1)
+
+        rc = run_command_streaming(
+            cmd,
+            cancel_event=cancel_event,
+            on_log=on_log,
+            on_proc_started=self._set_active_proc,
+        )
+        self._set_active_proc(None)
+
+        if cancel_event.is_set():
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.CANCELLED,
+                message="Execução cancelada pelo usuário.",
+                return_code=rc,
+            )
+
+        if rc == 0:
+            msg = "Concluído com sucesso."
+            if task.requires_reboot:
+                msg += " Reinicie o PC para concluir."
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.DONE,
+                message=msg,
+                return_code=rc,
+                requires_reboot=task.requires_reboot,
+            )
+
+        return TaskResult(
+            task_id=task.id,
+            status=TaskStatus.ERROR,
+            message=f"Finalizado com código {rc}. Verifique o log.",
+            return_code=rc,
+        )
+
+    def _clean_task_dirs(
+        self,
+        task: OptimizationTask,
+        cancel_event: threading.Event,
+        on_log: LogCallback,
+    ) -> TaskResult:
+        paths = TaskRegistry.get_target_paths(task.id)
+        total_freed = 0
+        total_deleted = 0
+        total_skipped = 0
+        any_exists = False
+
+        for target in paths:
+            if cancel_event.is_set():
+                break
+            if not target.exists():
+                on_log(f"Pasta não encontrada (ok): {target}")
+                continue
+            any_exists = True
+            on_log(f"Limpando: {target}")
+            freed, deleted, skipped = clean_directory_contents(
+                target,
+                cancel_event=cancel_event,
+                on_log=on_log,
+            )
+            total_freed += freed
+            total_deleted += deleted
+            total_skipped += skipped
+
+        if cancel_event.is_set():
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.CANCELLED,
+                message="Limpeza interrompida.",
+                freed_bytes=total_freed,
+                deleted_files=total_deleted,
+                skipped_files=total_skipped,
+            )
+
+        if not any_exists:
+            msg = "Nenhum arquivo de cache encontrado."
+            on_log(msg)
+            return TaskResult(task_id=task.id, status=TaskStatus.DONE, message=msg)
+
+        msg = (
+            f"Liberados {format_bytes(total_freed)} "
+            f"({total_deleted} arquivos removidos, {total_skipped} em uso)."
+        )
+        on_log(msg)
+        return TaskResult(
+            task_id=task.id,
+            status=TaskStatus.DONE,
+            message=msg,
+            freed_bytes=total_freed,
+            deleted_files=total_deleted,
+            skipped_files=total_skipped,
+        )
+
+    def _run_recycle_bin(self, task: OptimizationTask, on_log: LogCallback) -> TaskResult:
+        pre = query_recycle_bin()
+        if pre.file_count == 0 and pre.total_bytes == 0:
+            msg = "Lixeira já está vazia."
+            on_log(msg)
+            return TaskResult(task_id=task.id, status=TaskStatus.DONE, message=msg)
+
+        ok, hr = empty_recycle_bin()
+        if ok:
+            msg = f"Lixeira esvaziada: {format_bytes(pre.total_bytes)} ({pre.file_count} itens)."
+            on_log(msg)
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.DONE,
+                message=msg,
+                freed_bytes=pre.total_bytes,
+                deleted_files=pre.file_count,
+            )
+
+        msg = f"Não foi possível esvaziar a Lixeira (código {hr})."
+        on_log(msg)
+        return TaskResult(
+            task_id=task.id,
+            status=TaskStatus.ERROR,
+            message=msg,
+            return_code=hr,
+        )
+
+    def _run_registry_cleanup(
+        self,
+        task: OptimizationTask,
+        cancel_event: threading.Event,
+        on_log: LogCallback,
+    ) -> TaskResult:
+        cleaner = RegistryCleaner()
+        issues = cleaner.scan(cancel_event=cancel_event)
+        if cancel_event.is_set():
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.CANCELLED,
+                message="Análise do registro cancelada.",
+            )
+        if not issues:
+            msg = "Nenhum erro órfão encontrado no registro."
+            on_log(msg)
+            return TaskResult(task_id=task.id, status=TaskStatus.DONE, message=msg)
+
+        try:
+            removed, skipped, backup_path = cleaner.clean(
+                issues,
+                cancel_event=cancel_event,
+                on_log=on_log,
+            )
+        except OSError as exc:
+            msg = f"Falha ao gerar backup .reg; limpeza abortada por segurança: {exc}"
+            on_log(msg)
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.ERROR,
+                message=msg,
+                return_code=-1,
+            )
+
+        backup_note = f" Backup: {backup_path.name}" if backup_path else ""
+        msg = f"{removed} entradas órfãs removidas ({skipped} ignoradas).{backup_note}"
+        on_log(msg)
+        return TaskResult(
+            task_id=task.id,
+            status=TaskStatus.DONE,
+            message=msg,
+            deleted_files=removed,
+            skipped_files=skipped,
+        )
+
+    def _run_windows_update_cache(
+        self,
+        task: OptimizationTask,
+        cancel_event: threading.Event,
+        on_log: LogCallback,
+    ) -> TaskResult:
+        stopped_service = False
+        on_log("Pausando serviço Windows Update (wuauserv)...")
+        rc_stop = run_command_streaming(
+            ["net", "stop", "wuauserv"],
+            cancel_event=None,
+            on_log=on_log,
+            on_proc_started=self._set_active_proc,
+        )
+        self._set_active_proc(None)
+        if rc_stop == 0:
+            stopped_service = True
+
+        try:
+            return self._clean_task_dirs(task, cancel_event, on_log)
+        finally:
+            if stopped_service:
+                on_log("Reiniciando serviço Windows Update (wuauserv)...")
+                run_command_streaming(
+                    ["net", "start", "wuauserv"],
+                    cancel_event=None,
+                    on_log=on_log,
+                    on_proc_started=self._set_active_proc,
+                )
+                self._set_active_proc(None)
+
+    def _run_renew_ip(
+        self,
+        task: OptimizationTask,
+        cancel_event: threading.Event,
+        on_log: LogCallback,
+    ) -> TaskResult:
+        on_log("Executando: ipconfig /release")
+        rc_rel = run_command_streaming(
+            ["ipconfig", "/release"],
+            cancel_event=cancel_event,
+            on_log=on_log,
+            on_proc_started=self._set_active_proc,
+        )
+        self._set_active_proc(None)
+
+        # Always run /renew after /release so the user is not left without network connectivity
+        on_log("Executando: ipconfig /renew")
+        rc_ren = run_command_streaming(
+            ["ipconfig", "/renew"],
+            cancel_event=None,
+            on_log=on_log,
+            on_proc_started=self._set_active_proc,
+        )
+        self._set_active_proc(None)
+
+        if cancel_event.is_set():
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.CANCELLED,
+                message="Cancelado após restaurar renovação de IP.",
+                return_code=rc_ren,
+            )
+
+        if rc_rel == 0 and rc_ren == 0:
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.DONE,
+                message="Endereço IP liberado e renovado com sucesso.",
+                return_code=0,
+            )
+
+        return TaskResult(
+            task_id=task.id,
+            status=TaskStatus.ERROR,
+            message=f"Renovação finalizada (release={rc_rel}, renew={rc_ren}).",
+            return_code=rc_ren or rc_rel,
+        )

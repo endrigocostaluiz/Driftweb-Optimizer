@@ -1,0 +1,137 @@
+<div align="center">
+
+<img src="assets/driftweb-optimizer.png" alt="Driftweb Optimizer" width="96" height="96" />
+
+# Driftweb Optimizer
+
+**Utilitário desktop moderno de limpeza, análise e otimização para Windows 10 e Windows 11**
+
+[![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12%20Stdlib-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+[![Zero Dependencies](https://img.shields.io/badge/Runtime-Zero%20Depend%C3%AAncias-10B981?style=for-the-badge)](#arquitetura-e-como-funciona)
+[![Latest Release](https://img.shields.io/github/v/release/endrigocostaluiz/Driftweb-Optimizer?style=for-the-badge&color=38BDF8&label=Download%20Release)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest)
+
+[Baixar Executável (.exe)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest) · [O que é](#-o-que-é-e-para-que-serve) · [Módulos (16)](#-módulos-disponíveis-16) · [Como funciona](#-arquitetura-e-como-funciona) · [Como usar](#-como-baixar-e-usar)
+
+</div>
+
+---
+
+![Preview da interface do Driftweb Optimizer](docs/preview.png)
+
+---
+
+## 🎯 O que é e para que serve
+
+O **Driftweb Optimizer** nasceu para transformar o script de linha de comando [`LIMPA.BAT`](LIMPA.BAT) em um aplicativo desktop completo, transparente e seguro para manutenção do Windows.
+
+Em vez de responder `S/N` às cegas em um terminal preto, você tem um painel visual moderno que:
+1. **Analisa o PC antes de apagar qualquer coisa** — mede quanto espaço está preso em caches gráficos, temporários, dumps de erro, Windows Update, Lixeira e entradas órfãs do Registro.
+2. **Explica o ganho de cada opção** — cada módulo traz descrição curta + bloco **"O que melhora"** para que você saiba exatamente o porquê de cada limpeza ou ajuste.
+3. **Permite ligar/desligar individualmente** qualquer uma das **16 ferramentas**, ou aplicar **Perfis Rápidos** em um clique.
+4. **Executa com segurança e transparência** — transmite progresso em `%` ao vivo, exibe logs detalhados em tempo real e cria backup `.reg` automático antes de limpar erros do Registro.
+
+---
+
+## ✨ Principais recursos
+
+- **Análise em tempo real + Score de Saúde (`0–100`)** — monitora Disco `C:`, Memória RAM, pendência de reinício do Windows e espaço recuperável antes da limpeza.
+- **16 módulos com chaves Liga/Desliga** — separados por cores consistentes em **Limpeza** (esmeralda), **Rede** (ciano) e **Sistema e Disco** (violeta).
+- **Barra de progresso 12px com `%` ao vivo** — acompanha varredura de pastas grandes (como `%TEMP%`) e saídas percentuais de ferramentas nativas (`DISM`, `SFC`, `defrag`).
+- **Limpeza segura do Registro (`HKCU`)** — detecta apenas entradas órfãs reais (programas removidos em `Run`, `AppCompatFlags` e `MuiCache`) e gera backup `.reg` reversível obrigatório antes de remover qualquer item.
+- **Perfis Rápidos coloridos** — *Limpeza Rápida*, *Rede*, *Completa* e *Desmarcar*, com preferências salvas automaticamente em `config.json`.
+- **Administrador por padrão** — o `.exe` possui manifesto UAC (`--uac-admin`) e o launcher `.pyw` tenta elevação automática ao abrir (com fallback seguro para Modo Padrão caso o UAC seja recusado).
+- **Zero dependências externas em execução** — escrito 100% com a biblioteca padrão do Python 3.12 e renderizado via Microsoft Edge nativo do Windows em modo janela independente (`--app`).
+
+---
+
+## 🧩 Módulos disponíveis (16)
+
+### 🟢 Limpeza (7)
+| Módulo | Alvo / Comando | O que melhora | Admin |
+| :--- | :--- | :--- | :---: |
+| **Cache de Shaders NVIDIA** | `%LOCALAPPDATA%\NVIDIA\DXCache` e `GLCache` | Evita travamentos (*stuttering*) em jogos após atualizar driver e libera espaço. | Não |
+| **Cache de Shaders DirectX e AMD** | `%LOCALAPPDATA%\D3DSCache`, `AMD\DxCache`, `GLCache` | Reduz engasgos gráficos e remove arquivos antigos de renderização. | Não |
+| **Temporários do Usuário** | `%TEMP%` | Recupera gigabytes ocupados por instaladores sem risco aos arquivos pessoais. | Não |
+| **Temporários do Windows** | `%SYSTEMROOT%\Temp` | Libera espaço extra no disco principal e mantém o sistema enxuto. | Sim |
+| **Relatórios de Erro e Dumps** | `%LOCALAPPDATA%\CrashDumps` e pastas `WER` | Elimina arquivos pesados gerados por travamentos antigos de aplicativos. | Não |
+| **Cache do Windows Update** | `%SYSTEMROOT%\SoftwareDistribution\Download` | Recupera vários GB no disco `C:` e destrava atualizações pendentes (pausa e reinicia `wuauserv`). | Sim |
+| **Esvaziar Lixeira** | API nativa Windows (`SHQueryRecycleBinW` / `SHEmptyRecycleBinW`) | Devolve espaço real ao disco imediatamente com um único clique. | Não |
+
+### 🔵 Rede (4)
+| Módulo | Comando | O que melhora | Admin |
+| :--- | :--- | :--- | :---: |
+| **Limpar Cache DNS** | `ipconfig /flushdns` | Corrige sites que não carregam ou apontam para servidores desatualizados. | Não |
+| **Limpar Cache ARP de Rede** | `netsh interface ip delete arpcache` | Resolve conflitos de IP na rede local e melhora o roteamento no Wi-Fi/cabo. | Sim |
+| **Renovar Endereço IP** | `ipconfig /release` -> `ipconfig /renew` | Restabelece conexão instável, quedas rápidas ou conflito de IP. | Sim |
+| **Resetar Catálogo Winsock** | `netsh winsock reset` | Resolve falhas profundas de conexão causadas por VPNs ou proxies antigos *(requer reinício)*. | Sim |
+
+### 🟣 Sistema e Disco (5)
+| Módulo | Comando / Escopo | O que melhora | Admin |
+| :--- | :--- | :--- | :---: |
+| **Limpar Componentes Antigos (WinSxS)** | `DISM /online /cleanup-image /startcomponentcleanup` | Reduz o tamanho do Windows em `C:` sem afetar atualizações instaladas. | Sim |
+| **Reparar Imagem do Windows (DISM)** | `DISM /online /cleanup-image /restorehealth` | Corrige erros ocultos do Windows Update e falhas estruturais do sistema. | Sim |
+| **Verificar Arquivos do Sistema (SFC)** | `sfc /scannow` | Previne telas azuis, travamentos e erros em recursos nativos. | Sim |
+| **Otimizar Unidades de Disco** | `defrag /C /O` | Executa TRIM automático em SSDs e desfragmentação inteligente em HDs. | Sim |
+| **Limpar Erros do Registro (Seguro)** | `HKCU` (`Run`, `AppCompat`, `MuiCache`) | Elimina buscas por programas inexistentes no login e no Explorer, com backup `.reg` automático. | Não |
+
+---
+
+## 🏗 Arquitetura e como funciona
+
+```text
+Driftweb Optimizer.pyw / .exe
+  └── optimizer/app.py         -> Elevação UAC opcional + abre Microsoft Edge em modo --app
+        ├── optimizer/server.py           -> Servidor HTTP loopback (127.0.0.1) + SSE em tempo real
+        ├── optimizer/controller.py       -> Estado thread-safe, perfis, stream de progresso % e logs
+        ├── optimizer/tasks.py            -> Varredura, limpeza segura e execução de comandos Windows
+        ├── optimizer/registry_cleaner.py -> Scanner HKCU conservador + backup .reg UTF-16LE
+        ├── optimizer/system_info.py      -> Telemetria Windows (RAM, Disco, Lixeira, Pending Reboot)
+        └── optimizer/web/                -> Interface Midnight Slate Liquid Glass (HTML/CSS/JS local)
+```
+
+### Garantias de segurança implementadas
+- **Isolamento local:** o servidor escuta exclusivamente em `127.0.0.1` com porta efêmera e exige token aleatório por sessão (`X-Auth-Token` / `?t=`) em todas as rotas.
+- **Proteção de diretórios:** nunca apaga as pastas-raiz (`%TEMP%`, `C:\Windows\Temp`, etc.) e ignora symlinks/junctions (`FILE_ATTRIBUTE_REPARSE_POINT`).
+- **Segurança na rede:** em *Renovar Endereço IP*, o comando `ipconfig /renew` é sempre executado após `ipconfig /release`, mesmo em cancelamento.
+- **Segurança no Registro:** varre apenas `HKEY_CURRENT_USER`, exige unidade local montada (`X:\`), bloqueia `%SYSTEMROOT%` e caminhos UNC, e **aborta** se o backup `.reg` em `%LOCALAPPDATA%\DriftwebOptimizer\backups\` não puder ser gravado.
+- **Script original preservado:** [`LIMPA.BAT`](LIMPA.BAT) permanece intacto no repositório.
+
+---
+
+## 🚀 Como baixar e usar
+
+### Opção 1 — Executável pronto (Recomendado, sem precisar de Python)
+1. Acesse a página de [**Releases**](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest).
+2. Baixe **`Driftweb Optimizer.exe`**.
+3. Dê um duplo clique e aceite o prompt do UAC para abrir com privilégios de Administrador.
+
+### Opção 2 — Executar direto do código-fonte (Python 3.12+)
+```powershell
+git clone https://github.com/endrigocostaluiz/Driftweb-Optimizer.git
+cd Driftweb-Optimizer
+python "Driftweb Optimizer.pyw"
+```
+Ou dê um duplo clique em `Abrir Driftweb Optimizer.bat`.
+
+### Gerar o executável `.exe` localmente
+```powershell
+python -m pip install pyinstaller
+pyinstaller --noconfirm --clean --onefile --windowed --uac-admin `
+  --name "Driftweb Optimizer" `
+  --icon "assets\driftweb-optimizer.ico" `
+  --add-data "optimizer\web;optimizer\web" `
+  --add-data "assets\driftweb-optimizer.ico;assets" `
+  --add-data "assets\driftweb-optimizer.png;assets" `
+  "Driftweb Optimizer.pyw"
+```
+
+---
+
+## 🧪 Testes automatizados
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+Os testes cobrem persistência resiliente do `config.json`, cálculo de saúde, decodificação UTF-16LE/UTF-8/CP850, varredura e limpeza segura preservando diretórios-raiz, validações do `RegistryCleaner` (incluindo formato `.reg` UTF-16LE), autenticação HTTP do servidor local e elevação UAC inicial.

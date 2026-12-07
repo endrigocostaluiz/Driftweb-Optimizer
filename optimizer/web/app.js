@@ -1,0 +1,918 @@
+(() => {
+  const tokenMeta = document.querySelector('meta[name="opt-token"]');
+  const AUTH_TOKEN = tokenMeta ? tokenMeta.getAttribute("content") || "" : "";
+
+  const CATEGORY_KEYS = {
+    "Limpeza": "limpeza",
+    "Rede": "rede",
+    "Sistema e Disco": "sistema",
+  };
+
+  const SCAN_SEARCH_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`;
+
+  const ICONS = {
+    nvidia_cache: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>`,
+    directx_cache: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>`,
+    windows_temp: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>`,
+    user_temp: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="9" y1="14" x2="15" y2="14"/></svg>`,
+    crash_reports: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="12" x2="12" y2="15"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>`,
+    windows_update_cache: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+    recycle_bin: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
+    flush_dns: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`,
+    arp_cache: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>`,
+    renew_ip: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>`,
+    winsock_reset: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>`,
+    dism_component_cleanup: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>`,
+    dism_restore: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
+    sfc_scan: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>`,
+    defrag_optimize: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>`,
+    registry_cleanup: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/><circle cx="12" cy="12" r="4"/></svg>`,
+  };
+
+  const state = {
+    isAdmin: false,
+    busyMode: "idle",
+    progress: 0,
+    statusMessage: "Pronto.",
+    activeFilter: "ALL",
+    tasks: [],
+    snapshot: null,
+    lastCleanAt: "",
+    lastFreedFmt: "",
+    logs: [],
+    consoleOpen: false,
+    hasScannedOnce: false,
+    displayedScore: 0,
+    liveScanTotals: null,
+  };
+
+  const el = {
+    appVersion: document.getElementById("appVersion"),
+    gaugeCard: document.getElementById("gaugeCard"),
+    gaugeArc: document.getElementById("gaugeArc"),
+    gaugeStop1: document.getElementById("gaugeStop1"),
+    gaugeStop2: document.getElementById("gaugeStop2"),
+    healthScore: document.getElementById("healthScore"),
+    healthLabel: document.getElementById("healthLabel"),
+    gaugeCaption: document.getElementById("gaugeCaption"),
+    btnScan: document.getElementById("btnScan"),
+    btnScanIcon: document.getElementById("btnScanIcon"),
+    btnScanLabel: document.getElementById("btnScanLabel"),
+    btnRun: document.getElementById("btnRun"),
+    btnRunLabel: document.getElementById("btnRunLabel"),
+    btnRunCount: document.getElementById("btnRunCount"),
+    reclaimBytes: document.getElementById("reclaimBytes"),
+    reclaimFiles: document.getElementById("reclaimFiles"),
+    diskPct: document.getElementById("diskPct"),
+    diskText: document.getElementById("diskText"),
+    diskBar: document.getElementById("diskBar"),
+    ramPct: document.getElementById("ramPct"),
+    ramText: document.getElementById("ramText"),
+    ramBar: document.getElementById("ramBar"),
+    lastCleanText: document.getElementById("lastCleanText"),
+    filterTabs: document.getElementById("filterTabs"),
+    tabGlider: document.getElementById("tabGlider"),
+    activeSummary: document.getElementById("activeSummary"),
+    adminBadge: document.getElementById("adminBadge"),
+    adminBadgeText: document.getElementById("adminBadgeText"),
+    btnElevate: document.getElementById("btnElevate"),
+    insightBanner: document.getElementById("insightBanner"),
+    insightIcon: document.getElementById("insightIcon"),
+    insightText: document.getElementById("insightText"),
+    modulesList: document.getElementById("modulesList"),
+    globalProgress: document.getElementById("globalProgress"),
+    progressPct: document.getElementById("progressPct"),
+    statusPulse: document.getElementById("statusPulse"),
+    statusText: document.getElementById("statusText"),
+    btnToggleConsole: document.getElementById("btnToggleConsole"),
+    consoleCount: document.getElementById("consoleCount"),
+    consoleDrawer: document.getElementById("consoleDrawer"),
+    consoleOutput: document.getElementById("consoleOutput"),
+    btnCopyLog: document.getElementById("btnCopyLog"),
+    btnClearLog: document.getElementById("btnClearLog"),
+    modalBackdrop: document.getElementById("modalBackdrop"),
+    modalIcon: document.getElementById("modalIcon"),
+    modalTitle: document.getElementById("modalTitle"),
+    modalSubtitle: document.getElementById("modalSubtitle"),
+    modalBody: document.getElementById("modalBody"),
+    modalActions: document.getElementById("modalActions"),
+  };
+
+  async function api(path, method = "GET", body = null) {
+    const opts = {
+      method,
+      headers: { "X-Auth-Token": AUTH_TOKEN },
+    };
+    if (body !== null) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    const res = await fetch(path, opts);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function positionTabGlider() {
+    const activeTab = el.filterTabs.querySelector(".tab-pill.is-active");
+    if (!activeTab || !el.tabGlider) return;
+    const x = activeTab.offsetLeft - 4;
+    const cat = activeTab.getAttribute("data-cat") || "all";
+    el.tabGlider.setAttribute("data-cat", cat);
+    el.tabGlider.style.width = `${activeTab.offsetWidth}px`;
+    el.tabGlider.style.transform = `translateX(${x}px)`;
+  }
+
+  function animateScoreTo(target) {
+    const start = state.displayedScore;
+    if (start === target) {
+      el.healthScore.textContent = String(target);
+      return;
+    }
+    const duration = 520;
+    const t0 = performance.now();
+    function step(now) {
+      if (!state.hasScannedOnce) return;
+      const p = Math.min(1, (now - t0) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const cur = Math.round(start + (target - start) * eased);
+      el.healthScore.textContent = String(cur);
+      if (p < 1) {
+        requestAnimationFrame(step);
+      } else {
+        state.displayedScore = target;
+      }
+    }
+    requestAnimationFrame(step);
+  }
+
+  function renderAll() {
+    renderHeaderAndBusy();
+    renderTelemetry();
+    renderInsight();
+    renderModules();
+    renderLogs();
+    requestAnimationFrame(positionTabGlider);
+  }
+
+  function applyLiveProgress(rawPct) {
+    state.progress = rawPct;
+    const busy = state.busyMode !== "idle";
+    const pct = Math.max(0, Math.min(100, Number(rawPct) || 0));
+    const visualPct = busy ? Math.max(6, pct) : pct;
+    el.globalProgress.style.width = `${visualPct}%`;
+    el.globalProgress.classList.toggle("is-busy", busy);
+    el.progressPct.textContent = `${Math.round(pct)}%`;
+    el.progressPct.classList.toggle("is-busy", busy);
+    el.progressPct.classList.toggle("is-complete", !busy && pct >= 100);
+  }
+
+  function renderHeaderAndBusy() {
+    const busy = state.busyMode !== "idle";
+    const isRunning = state.busyMode === "running";
+    const isScanning = state.busyMode === "scanning";
+
+    el.adminBadge.classList.toggle("is-admin", state.isAdmin);
+    el.adminBadgeText.textContent = state.isAdmin ? "Administrador" : "Modo Padrão";
+    el.btnElevate.hidden = state.isAdmin;
+
+    el.gaugeCard.classList.toggle("is-scanning", isScanning);
+
+    if (isScanning) {
+      el.btnScan.className = "btn btn-scanning btn-lg";
+      el.btnScan.disabled = false;
+      el.btnScanIcon.innerHTML = `<span class="spinner-btn"></span>`;
+      el.btnScanLabel.textContent = "Cancelar Análise";
+    } else {
+      el.btnScan.className = "btn btn-glass btn-lg";
+      el.btnScan.disabled = busy;
+      el.btnScanIcon.innerHTML = SCAN_SEARCH_ICON;
+      el.btnScanLabel.textContent = "Analisar Sistema";
+    }
+
+    document.querySelectorAll(".preset-chip").forEach((b) => {
+      b.disabled = busy;
+    });
+
+    if (isRunning) {
+      el.btnRun.className = "btn btn-danger btn-lg";
+      el.btnRun.disabled = false;
+      el.btnRunLabel.textContent = "Parar Execução";
+    } else {
+      el.btnRun.className = "btn btn-primary btn-lg";
+      el.btnRun.disabled = busy;
+      el.btnRunLabel.textContent = "Otimizar Agora";
+    }
+
+    const enabledCount = state.tasks.filter((t) => t.enabled).length;
+    el.btnRunCount.textContent = String(enabledCount);
+    el.activeSummary.textContent = `${enabledCount} de ${state.tasks.length} ativadas`;
+
+    applyLiveProgress(state.progress);
+    el.statusPulse.classList.toggle("is-busy", busy);
+    el.statusText.textContent = state.statusMessage;
+  }
+
+  function renderTelemetry() {
+    const snap = state.snapshot;
+    if (!snap) return;
+
+    const circumference = 2 * Math.PI * 64;
+    const isScanning = state.busyMode === "scanning";
+
+    if (isScanning || !state.hasScannedOnce) {
+      el.gaugeArc.style.strokeDashoffset = String(circumference * 0.72);
+      el.healthScore.textContent = "--";
+      el.healthLabel.textContent = isScanning ? "Analisando..." : "Aguardando";
+      el.healthLabel.style.color = "#38BDF8";
+      el.gaugeStop1.setAttribute("stop-color", "#38BDF8");
+      el.gaugeStop2.setAttribute("stop-color", "#34D399");
+      el.gaugeCaption.textContent = isScanning
+        ? state.statusMessage
+        : "Clique em Analisar Sistema";
+    } else {
+      const offset = circumference * (1 - snap.health_score / 100);
+      el.gaugeArc.style.strokeDashoffset = String(offset);
+      animateScoreTo(snap.health_score);
+      el.healthLabel.textContent = snap.health_label;
+      el.healthLabel.style.color = snap.health_color || "#34D399";
+      el.gaugeStop1.setAttribute("stop-color", snap.health_color || "#34D399");
+      el.gaugeStop2.setAttribute(
+        "stop-color",
+        snap.health_score >= 85 ? "#38BDF8" : (snap.health_color || "#38BDF8")
+      );
+      el.gaugeCaption.textContent = snap.pending_reboot
+        ? "Reinício pendente do Windows"
+        : "Telemetria atualizada";
+    }
+
+    if (isScanning && state.liveScanTotals) {
+      el.reclaimBytes.textContent = state.liveScanTotals.fmt;
+      el.reclaimFiles.textContent = `${state.liveScanTotals.files} arqs`;
+    } else if (state.hasScannedOnce) {
+      el.reclaimBytes.textContent = snap.reclaimable_fmt || "0 B";
+      el.reclaimFiles.textContent = `${snap.total_reclaimable_files} arqs`;
+    } else {
+      el.reclaimBytes.textContent = isScanning ? "Calculando..." : "Não analisado";
+      el.reclaimFiles.textContent = "--";
+    }
+
+    el.diskPct.textContent = `${Math.round(snap.disk_percent)}%`;
+    el.diskText.textContent = snap.disk_total ? `${snap.disk_used_fmt} / ${snap.disk_total_fmt}` : "Indisponível";
+    el.diskBar.style.width = `${snap.disk_percent}%`;
+
+    el.ramPct.textContent = `${Math.round(snap.ram_percent)}%`;
+    el.ramText.textContent = snap.ram_total ? `${snap.ram_used_fmt} / ${snap.ram_total_fmt}` : "Indisponível";
+    el.ramBar.style.width = `${snap.ram_percent}%`;
+
+    el.lastCleanText.textContent = state.lastCleanAt
+      ? `${state.lastCleanAt} • ${state.lastFreedFmt || "0 B"}`
+      : "Ainda não executada";
+  }
+
+  function renderInsight() {
+    const snap = state.snapshot;
+    if (!snap || !state.hasScannedOnce || state.busyMode === "scanning") {
+      el.insightBanner.hidden = true;
+      return;
+    }
+
+    if (snap.pending_reboot) {
+      el.insightBanner.hidden = false;
+      el.insightBanner.classList.add("is-warn");
+      el.insightIcon.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`;
+      el.insightText.innerHTML = `<strong>Reinício pendente detectado:</strong> o Windows aguarda reinicialização para concluir atualizações ou ajustes de rede.`;
+      return;
+    }
+
+    if (snap.total_reclaimable_bytes > 0) {
+      el.insightBanner.hidden = false;
+      el.insightBanner.classList.remove("is-warn");
+      el.insightIcon.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>`;
+      el.insightText.innerHTML = `Encontramos <strong>${escapeHtml(snap.reclaimable_fmt)}</strong> em <strong>${snap.total_reclaimable_files}</strong> arquivos temporários prontos para limpeza segura.`;
+      return;
+    }
+
+    el.insightBanner.hidden = true;
+  }
+
+  function formatScanMetric(task) {
+    if (task.live_progress) {
+      return { text: task.live_progress, cls: "" };
+    }
+    if (task.detail) {
+      const cls =
+        task.status_key === "error"
+          ? "is-err"
+          : task.status_key === "requires_admin"
+            ? "is-warn"
+            : task.status_key === "done"
+              ? "is-ok"
+              : "is-muted";
+      return { text: task.detail, cls };
+    }
+    if (!task.is_analyzable) {
+      return { text: task.scan ? "Pronto para executar" : "Verificação sob demanda", cls: "is-muted" };
+    }
+    if (!task.scan) {
+      return { text: "Aguardando análise", cls: "" };
+    }
+    if (!task.scan.exists) {
+      return { text: "Pasta não presente neste PC", cls: "is-muted" };
+    }
+    if (task.id === "registry_cleanup") {
+      if (task.scan.file_count === 0) {
+        return { text: "Nenhum erro encontrado", cls: "is-ok" };
+      }
+      return {
+        text: `${task.scan.file_count} entradas órfãs encontradas`,
+        cls: "is-warn",
+      };
+    }
+    if (task.scan.file_count === 0) {
+      return {
+        text: task.id === "recycle_bin" ? "Lixeira vazia" : "0 B • Pasta limpa",
+        cls: "is-ok",
+      };
+    }
+    const large = task.scan.total_bytes > 100 * 1024 * 1024;
+    const unitLabel = task.id === "recycle_bin" ? "itens" : "arquivos";
+    return {
+      text: `${task.scan.total_fmt} • ${task.scan.file_count} ${unitLabel}`,
+      cls: large ? "is-warn" : "",
+    };
+  }
+
+  function buildCardHtml(t, busy) {
+    const metric = formatScanMetric(t);
+    const catKey = CATEGORY_KEYS[t.category] || "sistema";
+    const isSpinning = t.status_key === "running" || t.status_key === "scanning";
+    const adminBadge = t.requires_admin ? `<span class="badge badge--muted">Admin</span>` : "";
+    return `
+      <article class="module-card ${t.enabled ? "is-enabled" : ""} ${t.status_key === "running" ? "is-running" : ""} ${t.status_key === "scanning" ? "is-scanning" : ""}" data-task-id="${t.id}" data-cat="${catKey}">
+        <div class="module-icon">${ICONS[t.id] || ICONS.defrag_optimize}</div>
+        <div class="module-body">
+          <div class="module-title-row">
+            <span class="module-title">${escapeHtml(t.title)}</span>
+            <span class="badge badge--${escapeHtml(t.badge_tone)}">${escapeHtml(t.badge_text)}</span>
+            ${adminBadge}
+          </div>
+          <p class="module-desc">${escapeHtml(t.description)}</p>
+          ${
+            t.benefit
+              ? `<div class="module-benefit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg><span><span class="benefit-label">O que melhora:</span> ${escapeHtml(t.benefit)}</span></div>`
+              : ""
+          }
+          <div class="module-meta">
+            <code class="cmd-chip">${escapeHtml(t.command_hint)}</code>
+            <span class="metric-chip ${metric.cls}" data-metric-for="${t.id}">${escapeHtml(metric.text)}</span>
+          </div>
+        </div>
+        <div class="module-controls">
+          <label class="switch-wrap ${t.enabled ? "is-on" : ""}">
+            <span class="switch-state-text">${t.enabled ? "Ligado" : "Desligado"}</span>
+            <input class="switch-input" type="checkbox" data-toggle-id="${t.id}" ${t.enabled ? "checked" : ""} ${busy ? "disabled" : ""} />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </label>
+          <span class="status-pill status-pill--${t.status_key}">
+            ${isSpinning ? `<span class="spinner-dot"></span>` : ""}
+            <span>${escapeHtml(t.status)}</span>
+          </span>
+        </div>
+      </article>
+    `;
+  }
+
+  function renderModules() {
+    const countMap = { Limpeza: 0, Rede: 0, "Sistema e Disco": 0 };
+    state.tasks.forEach((t) => {
+      if (countMap[t.category] !== undefined) countMap[t.category] += 1;
+    });
+    document.getElementById("countAll").textContent = String(state.tasks.length);
+    document.getElementById("countLimpeza").textContent = String(countMap.Limpeza);
+    document.getElementById("countRede").textContent = String(countMap.Rede);
+    document.getElementById("countSistema").textContent = String(countMap["Sistema e Disco"]);
+
+    const visible = state.tasks.filter(
+      (t) => state.activeFilter === "ALL" || t.category === state.activeFilter
+    );
+
+    const busy = state.busyMode !== "idle";
+    const showDividers = state.activeFilter === "ALL";
+    let lastCategory = "";
+    const parts = [];
+
+    visible.forEach((t) => {
+      if (showDividers && t.category !== lastCategory) {
+        lastCategory = t.category;
+        const grpCount = countMap[t.category] || 0;
+        const catKey = CATEGORY_KEYS[t.category] || "sistema";
+        parts.push(
+          `<div class="group-divider" data-cat="${catKey}"><span class="group-dot"></span><span>${escapeHtml(t.category)}</span><span class="group-count">${grpCount}</span></div>`
+        );
+      }
+      parts.push(buildCardHtml(t, busy));
+    });
+
+    el.modulesList.innerHTML = parts.join("");
+    requestAnimationFrame(positionTabGlider);
+  }
+
+  function renderLogs() {
+    el.consoleCount.textContent = String(state.logs.length);
+    el.consoleOutput.innerHTML = state.logs
+      .map(
+        (l) =>
+          `<div class="log-line log-line--${escapeHtml(l.level || "info")}"><span class="log-time">[${escapeHtml(l.time)}]</span>${escapeHtml(l.text)}</div>`
+      )
+      .join("");
+    el.consoleOutput.scrollTop = el.consoleOutput.scrollHeight;
+  }
+
+  function appendLogEntry(entry) {
+    state.logs.push(entry);
+    if (state.logs.length > 600) state.logs = state.logs.slice(-600);
+    el.consoleCount.textContent = String(state.logs.length);
+    const div = document.createElement("div");
+    div.className = `log-line log-line--${entry.level || "info"}`;
+    div.innerHTML = `<span class="log-time">[${escapeHtml(entry.time)}]</span>${escapeHtml(entry.text)}`;
+    el.consoleOutput.appendChild(div);
+    el.consoleOutput.scrollTop = el.consoleOutput.scrollHeight;
+  }
+
+  function showModal({ title, subtitle, bodyHtml, tone = "info", actions = [] }) {
+    el.modalTitle.textContent = title;
+    el.modalSubtitle.textContent = subtitle || "";
+    el.modalBody.innerHTML = bodyHtml;
+    el.modalIcon.className = `modal-icon ${tone === "warn" ? "is-warn" : tone === "ok" ? "is-ok" : ""}`;
+    el.modalIcon.innerHTML =
+      tone === "ok"
+        ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`
+        : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
+
+    el.modalActions.innerHTML = "";
+    actions.forEach((act) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `btn ${act.variant || "btn-secondary"}`;
+      btn.textContent = act.label;
+      btn.addEventListener("click", () => {
+        closeModal();
+        if (act.onClick) act.onClick();
+      });
+      el.modalActions.appendChild(btn);
+    });
+    el.modalBackdrop.hidden = false;
+  }
+
+  function closeModal() {
+    el.modalBackdrop.hidden = true;
+  }
+
+  function handleScanClick() {
+    if (state.busyMode === "scanning") {
+      el.btnScan.disabled = true;
+      el.btnScanLabel.textContent = "Cancelando...";
+      api("/api/cancel", "POST").catch(() => {});
+      return;
+    }
+    if (state.busyMode !== "idle") return;
+
+    // Instant optimistic feedback so rapid double-clicks are prevented immediately
+    state.busyMode = "scanning";
+    state.liveScanTotals = { fmt: "Calculando...", files: 0 };
+    state.statusMessage = "Iniciando análise do sistema...";
+    state.progress = 10;
+    state.tasks.forEach((t) => {
+      t.live_progress = "";
+      if (t.is_analyzable) {
+        t.status = "Analisando...";
+        t.status_key = "scanning";
+      }
+    });
+    renderAll();
+
+    api("/api/scan", "POST").catch(() => {
+      state.busyMode = "idle";
+      renderAll();
+    });
+  }
+
+  function handleRunClick() {
+    if (state.busyMode === "running") {
+      api("/api/cancel", "POST").catch(() => {});
+      return;
+    }
+    if (state.busyMode !== "idle") return;
+
+    const selected = state.tasks.filter((t) => t.enabled);
+    if (selected.length === 0) {
+      showModal({
+        title: "Nenhum módulo ligado",
+        subtitle: "Selecione ao menos uma tarefa para continuar.",
+        bodyHtml: "<p>Ative uma ou mais chaves <strong>Liga/Desliga</strong> ou escolha um dos perfis rápidos na barra lateral.</p>",
+        actions: [{ label: "Entendi", variant: "btn-primary" }],
+      });
+      return;
+    }
+
+    const adminNeeded = selected.filter((t) => t.requires_admin);
+    if (adminNeeded.length > 0 && !state.isAdmin) {
+      const listHtml = adminNeeded.map((t) => `<div>• ${escapeHtml(t.title)}</div>`).join("");
+      showModal({
+        title: "Permissão de Administrador",
+        subtitle: "Algumas opções marcadas precisam de acesso elevado.",
+        tone: "warn",
+        bodyHtml: `<p>Os módulos abaixo exigem execução como Administrador:</p><div class="modal-list">${listHtml}</div>`,
+        actions: [
+          { label: "Cancelar", variant: "btn-secondary" },
+          {
+            label: "Executar só padrão",
+            variant: "btn-secondary",
+            onClick: () => checkDisruptiveAndStart(true),
+          },
+          {
+            label: "Reiniciar como Admin",
+            variant: "btn-primary",
+            onClick: () => triggerElevate(),
+          },
+        ],
+      });
+      return;
+    }
+
+    checkDisruptiveAndStart(false);
+  }
+
+  function checkDisruptiveAndStart(skipAdmin) {
+    const toRun = state.tasks.filter(
+      (t) => t.enabled && (!skipAdmin || !t.requires_admin || state.isAdmin)
+    );
+    if (toRun.length === 0) {
+      showModal({
+        title: "Nenhuma opção padrão disponível",
+        subtitle: "Todas as opções selecionadas exigem Administrador.",
+        tone: "warn",
+        bodyHtml: "<p>Reinicie como Administrador ou ative módulos padrão como <strong>Cache NVIDIA</strong>, <strong>Temp do Usuário</strong> ou <strong>Limpar DNS</strong>.</p>",
+        actions: [
+          { label: "Fechar", variant: "btn-secondary" },
+          { label: "Reiniciar como Admin", variant: "btn-primary", onClick: () => triggerElevate() },
+        ],
+      });
+      return;
+    }
+
+    const disruptive = toRun.filter((t) => t.is_disruptive);
+    if (disruptive.length > 0) {
+      const listHtml = disruptive
+        .map((t) => `<div>• <strong>${escapeHtml(t.title)}</strong> (${escapeHtml(t.badge_text)})</div>`)
+        .join("");
+      showModal({
+        title: "Confirmar operações avançadas",
+        subtitle: "Módulos selecionados podem reiniciar a rede ou levar vários minutos.",
+        tone: "warn",
+        bodyHtml: `<div class="modal-list">${listHtml}</div>`,
+        actions: [
+          { label: "Cancelar", variant: "btn-secondary" },
+          {
+            label: "Iniciar Otimização",
+            variant: "btn-primary",
+            onClick: () => executeRun(skipAdmin),
+          },
+        ],
+      });
+      return;
+    }
+
+    executeRun(skipAdmin);
+  }
+
+  async function executeRun(skipAdmin) {
+    const selected = state.tasks.filter(
+      (t) => t.enabled && (!skipAdmin || !t.requires_admin || state.isAdmin)
+    );
+    if (selected.some((t) => !t.is_analyzable) && !state.consoleOpen) {
+      setConsoleOpen(true);
+    }
+    await api("/api/run", "POST", { skip_admin: skipAdmin });
+  }
+
+  async function triggerElevate() {
+    try {
+      const res = await api("/api/elevate", "POST");
+      if (!res.elevated) {
+        showModal({
+          title: "Elevação cancelada",
+          subtitle: "Não foi possível obter permissão de Administrador.",
+          tone: "warn",
+          bodyHtml: "<p>O prompt UAC do Windows foi cancelado ou bloqueado.</p>",
+          actions: [{ label: "OK", variant: "btn-secondary" }],
+        });
+      }
+    } catch {
+      // Server shuts down when elevated instance launches
+    }
+  }
+
+  function setConsoleOpen(open) {
+    state.consoleOpen = open;
+    el.consoleDrawer.hidden = !open;
+  }
+
+  // Cursor spotlight tracking across frosted cards
+  el.modulesList.addEventListener("mousemove", (ev) => {
+    const target = ev.target;
+    if (!(target instanceof Element)) return;
+    const card = target.closest(".module-card");
+    if (!(card instanceof HTMLElement)) return;
+    const rect = card.getBoundingClientRect();
+    card.style.setProperty("--mx", `${ev.clientX - rect.left}px`);
+    card.style.setProperty("--my", `${ev.clientY - rect.top}px`);
+  });
+
+  // Event Bindings
+  el.btnScan.addEventListener("click", handleScanClick);
+  el.btnRun.addEventListener("click", handleRunClick);
+  el.btnElevate.addEventListener("click", triggerElevate);
+  el.btnToggleConsole.addEventListener("click", () => setConsoleOpen(!state.consoleOpen));
+  el.btnClearLog.addEventListener("click", () => api("/api/logs/clear", "POST").catch(() => {}));
+  el.btnCopyLog.addEventListener("click", () => {
+    const txt = state.logs.map((l) => `[${l.time}] ${l.text}`).join("\n");
+    navigator.clipboard?.writeText(txt).catch(() => {});
+  });
+
+  document.querySelectorAll(".tab-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-pill").forEach((b) => b.classList.remove("is-active"));
+      btn.classList.add("is-active");
+      state.activeFilter = btn.getAttribute("data-filter") || "ALL";
+      el.modulesList.scrollTop = 0;
+      renderModules();
+    });
+  });
+
+  window.addEventListener("resize", positionTabGlider);
+
+  document.querySelectorAll(".preset-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const preset = btn.getAttribute("data-preset");
+      if (preset) api("/api/preset", "POST", { preset }).catch(() => {});
+    });
+  });
+
+  el.modulesList.addEventListener("change", (ev) => {
+    const input = ev.target;
+    if (!(input instanceof HTMLInputElement)) return;
+    const taskId = input.getAttribute("data-toggle-id");
+    if (!taskId) return;
+    api("/api/toggle", "POST", { task_id: taskId, enabled: input.checked }).catch(() => {});
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && !el.modalBackdrop.hidden) closeModal();
+  });
+
+  window.addEventListener("pagehide", () => {
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon(`/api/shutdown?t=${encodeURIComponent(AUTH_TOKEN)}`);
+    }
+  });
+
+  function connectSSE() {
+    const es = new EventSource(`/api/events?t=${encodeURIComponent(AUTH_TOKEN)}`);
+
+    es.addEventListener("state", (ev) => {
+      const data = JSON.parse(ev.data);
+      if (data.busy_mode) state.busyMode = data.busy_mode;
+      if (typeof data.progress === "number") state.progress = data.progress;
+      if (data.status_message) state.statusMessage = data.status_message;
+      if (data.task_statuses) {
+        state.tasks.forEach((t) => {
+          const st = data.task_statuses[t.id];
+          if (st) {
+            t.status = st.status;
+            t.status_key = st.status_key;
+            t.detail = st.detail || "";
+            t.live_progress = "";
+          }
+        });
+      }
+      renderHeaderAndBusy();
+      renderTelemetry();
+      renderModules();
+    });
+
+    es.addEventListener("toggles", (ev) => {
+      const data = JSON.parse(ev.data);
+      if (data.toggles) {
+        state.tasks.forEach((t) => {
+          if (typeof data.toggles[t.id] === "boolean") t.enabled = data.toggles[t.id];
+        });
+      }
+      if (data.status_message) state.statusMessage = data.status_message;
+      renderHeaderAndBusy();
+      renderModules();
+    });
+
+    es.addEventListener("task_scan_start", (ev) => {
+      const data = JSON.parse(ev.data);
+      const task = state.tasks.find((t) => t.id === data.task_id);
+      if (task) {
+        task.status = data.status;
+        task.status_key = data.status_key;
+        task.live_progress = "Varrendo pasta...";
+      }
+      if (data.status_message) state.statusMessage = data.status_message;
+      if (typeof data.progress === "number") state.progress = data.progress;
+      renderHeaderAndBusy();
+      renderTelemetry();
+      renderModules();
+    });
+
+    es.addEventListener("task_scan_progress", (ev) => {
+      const data = JSON.parse(ev.data);
+      const task = state.tasks.find((t) => t.id === data.task_id);
+      const liveText = `${data.total_fmt} • ${data.file_count} arquivos...`;
+      if (task) task.live_progress = liveText;
+      const metricNode = document.querySelector(`[data-metric-for="${data.task_id}"]`);
+      if (metricNode) metricNode.textContent = liveText;
+
+      state.liveScanTotals = {
+        fmt: data.running_reclaimable_fmt || data.total_fmt,
+        files: data.running_reclaimable_files ?? data.file_count,
+      };
+      if (data.status_message) {
+        state.statusMessage = data.status_message;
+        el.statusText.textContent = data.status_message;
+        el.gaugeCaption.textContent = data.status_message;
+      }
+      el.reclaimBytes.textContent = state.liveScanTotals.fmt;
+      el.reclaimFiles.textContent = `${state.liveScanTotals.files} arqs`;
+      if (typeof data.progress === "number") {
+        applyLiveProgress(data.progress);
+      }
+    });
+
+    es.addEventListener("task_scan", (ev) => {
+      const data = JSON.parse(ev.data);
+      const task = state.tasks.find((t) => t.id === data.task_id);
+      if (task) {
+        task.scan = data.scan;
+        task.status = data.status;
+        task.status_key = data.status_key;
+        task.live_progress = "";
+      }
+      if (typeof data.progress === "number") state.progress = data.progress;
+      renderHeaderAndBusy();
+      renderModules();
+    });
+
+    es.addEventListener("scan_cancelled", (ev) => {
+      const data = JSON.parse(ev.data);
+      state.busyMode = "idle";
+      state.liveScanTotals = null;
+      state.progress = data.progress ?? 0;
+      state.statusMessage = data.status_message || "Análise cancelada.";
+      if (data.task_statuses) {
+        state.tasks.forEach((t) => {
+          t.live_progress = "";
+          const st = data.task_statuses[t.id];
+          if (st) {
+            t.status = st.status;
+            t.status_key = st.status_key;
+          }
+        });
+      }
+      renderAll();
+    });
+
+    es.addEventListener("scan_done", (ev) => {
+      const data = JSON.parse(ev.data);
+      state.hasScannedOnce = true;
+      state.liveScanTotals = null;
+      state.busyMode = data.busy_mode || "idle";
+      state.progress = data.progress ?? 100;
+      state.statusMessage = data.status_message || state.statusMessage;
+      state.snapshot = data.snapshot || state.snapshot;
+      renderAll();
+    });
+
+    es.addEventListener("task_start", (ev) => {
+      const data = JSON.parse(ev.data);
+      const task = state.tasks.find((t) => t.id === data.task_id);
+      if (task) {
+        task.status = data.status;
+        task.status_key = data.status_key;
+        task.detail = "";
+      }
+      if (data.status_message) state.statusMessage = data.status_message;
+      renderHeaderAndBusy();
+      renderModules();
+    });
+
+    es.addEventListener("task_done", (ev) => {
+      const data = JSON.parse(ev.data);
+      const task = state.tasks.find((t) => t.id === data.task_id);
+      if (task) {
+        task.status = data.status;
+        task.status_key = data.status_key;
+        task.detail = data.detail || "";
+      }
+      if (typeof data.progress === "number") state.progress = data.progress;
+      renderHeaderAndBusy();
+      renderModules();
+    });
+
+    es.addEventListener("run_done", (ev) => {
+      const data = JSON.parse(ev.data);
+      state.busyMode = "idle";
+      state.progress = 100;
+      state.statusMessage = data.status_message || state.statusMessage;
+      state.lastCleanAt = data.last_clean_at || state.lastCleanAt;
+      state.lastFreedFmt = data.last_freed_fmt || state.lastFreedFmt;
+      renderAll();
+
+      if (data.summary) {
+        const s = data.summary;
+        const rebootNote = s.needs_reboot
+          ? `<div class="modal-list"><strong>Aviso:</strong> o catálogo Winsock foi resetado. Reinicie o computador para concluir.</div>`
+          : "";
+        showModal({
+          title: "Otimização concluída",
+          subtitle: "Resumo da execução",
+          tone: s.err_count > 0 ? "warn" : "ok",
+          bodyHtml: `<p>${escapeHtml(s.text)}</p>${rebootNote}`,
+          actions: [{ label: "Concluir", variant: "btn-primary" }],
+        });
+      }
+    });
+
+    es.addEventListener("snapshot", (ev) => {
+      const data = JSON.parse(ev.data);
+      if (data.snapshot) {
+        state.snapshot = data.snapshot;
+        state.hasScannedOnce = true;
+        renderTelemetry();
+        renderInsight();
+      }
+    });
+
+    es.addEventListener("log", (ev) => appendLogEntry(JSON.parse(ev.data)));
+
+    es.addEventListener("logs_cleared", () => {
+      state.logs = [];
+      renderLogs();
+    });
+
+    es.addEventListener("status", (ev) => {
+      const data = JSON.parse(ev.data);
+      if (data.status_message) {
+        state.statusMessage = data.status_message;
+        renderHeaderAndBusy();
+      }
+    });
+
+    es.addEventListener("progress", (ev) => {
+      const data = JSON.parse(ev.data);
+      if (typeof data.progress === "number") {
+        applyLiveProgress(data.progress);
+      }
+    });
+
+    es.onerror = () => {
+      // EventSource automatically reconnects if the backend is alive
+    };
+  }
+
+  async function init() {
+    const initial = await api("/api/state");
+    state.isAdmin = Boolean(initial.is_admin);
+    state.busyMode = initial.busy_mode || "idle";
+    state.progress = initial.progress || 0;
+    state.statusMessage = initial.status_message || "Pronto.";
+    state.tasks = initial.tasks || [];
+    state.snapshot = initial.snapshot || null;
+    state.lastCleanAt = initial.last_clean_at || "";
+    state.lastFreedFmt = initial.last_freed_fmt || "";
+    state.logs = initial.logs || [];
+    state.hasScannedOnce = Boolean(initial.has_session_scan);
+    el.appVersion.textContent = `v${initial.app_version || "2.3.0"}`;
+
+    renderAll();
+    connectSSE();
+    if (state.busyMode === "idle" && !state.hasScannedOnce) {
+      handleScanClick();
+    }
+  }
+
+  init().catch((err) => {
+    el.statusText.textContent = `Erro ao inicializar interface: ${err.message}`;
+  });
+})();
