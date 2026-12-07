@@ -926,6 +926,17 @@ class TestUpdater(unittest.TestCase):
             finally:
                 srv.stop()
 
+    def test_sse_disconnect_triggers_auto_shutdown_without_deadlock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = OptimizerController(config_store=ConfigStore(Path(tmp) / "cfg.json"))
+            srv = OptimizerServer(controller=ctrl, auto_shutdown=True)
+            try:
+                srv.on_sse_connect()
+                srv.on_sse_disconnect()
+                self.assertTrue(srv.shutdown_event.wait(timeout=4.0))
+            finally:
+                srv.stop()
+
 
 class TestV26PerformanceFeatures(unittest.TestCase):
     def test_browser_cache_and_thumbcache_safety(self) -> None:

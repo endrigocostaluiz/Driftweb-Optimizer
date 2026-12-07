@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 6, 2, 0),
-    prodvers=(2, 6, 2, 0),
+    filevers=(2, 6, 3, 0),
+    prodvers=(2, 6, 3, 0),
     mask=0x3F,
     flags=0x0,
     OS=0x40004,
@@ -17,12 +17,12 @@ VSVersionInfo(
           [
             StringStruct("CompanyName", "Driftweb"),
             StringStruct("FileDescription", "Driftweb Optimizer - Limpeza e Otimizacao para Windows"),
-            StringStruct("FileVersion", "2.6.2.0"),
+            StringStruct("FileVersion", "2.6.3.0"),
             StringStruct("InternalName", "Driftweb Optimizer"),
             StringStruct("LegalCopyright", "Driftweb"),
             StringStruct("OriginalFilename", "Driftweb Optimizer.exe"),
             StringStruct("ProductName", "Driftweb Optimizer"),
-            StringStruct("ProductVersion", "2.6.2.0"),
+            StringStruct("ProductVersion", "2.6.3.0"),
           ],
         )
       ]

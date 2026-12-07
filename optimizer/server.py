@@ -206,7 +206,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/update/check":
-            started = ctrl.check_updates_now(auto_apply=True, manual=True)
+            started = ctrl.check_updates_now(auto_apply=False, manual=True)
             self._send_json(HTTPStatus.OK, {"started": started})
             return
 
@@ -265,7 +265,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
         try:
             while not owner.shutdown_event.is_set():
                 try:
-                    event_type, payload = sub_queue.get(timeout=10.0)
+                    event_type, payload = sub_queue.get(timeout=2.0)
                     msg = (
                         f"event: {event_type}\n"
                         f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
@@ -299,7 +299,7 @@ class OptimizerServer:
 
         self._httpd = _OptimizerHTTPServer((host, port), _RequestHandler, self)
         self._thread: threading.Thread | None = None
-        self._client_lock = threading.Lock()
+        self._client_lock = threading.RLock()
         self._active_sse = 0
         self._had_client = False
         self._shutdown_timer: threading.Timer | None = None
@@ -344,7 +344,7 @@ class OptimizerServer:
         with self._client_lock:
             self._active_sse = max(0, self._active_sse - 1)
             if self._had_client and self._active_sse == 0:
-                self.schedule_grace_shutdown(delay=3.5)
+                self.schedule_grace_shutdown(delay=2.0)
 
     def schedule_grace_shutdown(self, delay: float = 2.0) -> None:
         if not self.auto_shutdown:

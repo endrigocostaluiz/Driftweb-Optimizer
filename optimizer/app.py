@@ -97,7 +97,7 @@ def run_app() -> None:
     server_ref.append(server)
     server.start()
     if "--skip-update" not in sys.argv[1:]:
-        controller.start_update_check(auto_apply=True)
+        controller.start_update_check(auto_apply=False)
 
     browser_exe, _kind = find_app_browser()
     if browser_exe:
