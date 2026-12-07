@@ -53,6 +53,7 @@ from optimizer.tasks import (
 from optimizer.updater import (
     ReleaseInfo,
     build_updater_ps1,
+    can_self_update,
     check_for_update,
     download_update,
     is_newer_version,
@@ -988,6 +989,18 @@ class TestV26PerformanceFeatures(unittest.TestCase):
         self.assertFalse(is_startup_approved_enabled(b"\x03" + b"\x00" * 11))
         with self.assertRaises(KeyError):
             set_startup_app_enabled("", True)
+
+    def test_can_self_update_distinguishes_onefile_and_onedir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = root / "Driftweb Optimizer.exe"
+            exe.write_bytes(b"MZ")
+            with patch.object(sys, "frozen", True, create=True), patch.object(
+                sys, "executable", str(exe)
+            ):
+                self.assertTrue(can_self_update())
+                (root / "_internal").mkdir()
+                self.assertFalse(can_self_update())
 
     def test_v26_http_endpoints(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

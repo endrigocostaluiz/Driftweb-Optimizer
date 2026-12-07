@@ -256,8 +256,10 @@ def download_update(
 
 
 def can_self_update() -> bool:
-    """True only when running as a compiled Windows .exe."""
-    return bool(getattr(sys, "frozen", False)) and sys.platform == "win32"
+    """True only when running as a --onefile compiled Windows .exe (not --onedir portable)."""
+    if not (bool(getattr(sys, "frozen", False)) and sys.platform == "win32"):
+        return False
+    return not (Path(sys.executable).resolve().parent / "_internal").is_dir()
 
 
 def _ps_quote(value: Path | str) -> str:

@@ -7,16 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag da release (ex: v2.6.0)"
+        description: "Tag da release (ex: v2.6.1)"
         required: false
-        default: "v2.6.0"
+        default: "v2.6.1"
 
 permissions:
   contents: write
 
 jobs:
   release:
-    name: Build Driftweb Optimizer.exe
+    name: Build Driftweb Optimizer (Portable ZIP + Standalone EXE)
     runs-on: windows-latest
 
     steps:
@@ -36,23 +36,44 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install pyinstaller
 
-      - name: Build standalone Driftweb Optimizer.exe
+      - name: Build standalone Driftweb Optimizer.exe (--onefile)
         shell: pwsh
         run: |
           pyinstaller --noconfirm --clean --onefile --windowed --uac-admin `
             --name "Driftweb Optimizer" `
             --icon "assets\driftweb-optimizer.ico" `
+            --version-file "scripts\version_info.txt" `
             --add-data "optimizer\web;optimizer\web" `
             --add-data "assets\driftweb-optimizer.ico;assets" `
             --add-data "assets\driftweb-optimizer.png;assets" `
             "Driftweb Optimizer.pyw"
 
-      - name: Generate SHA-256 checksum
+      - name: Build portable Driftweb-Optimizer-Portable.zip (--onedir)
         shell: pwsh
         run: |
-          $exe = Get-Item "dist\Driftweb Optimizer.exe"
-          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  Driftweb Optimizer.exe" | Out-File -FilePath "dist\SHA256SUMS.txt" -Encoding utf8
+          pyinstaller --noconfirm --clean --onedir --windowed --uac-admin `
+            --distpath "dist_portable" `
+            --name "Driftweb Optimizer" `
+            --icon "assets\driftweb-optimizer.ico" `
+            --version-file "scripts\version_info.txt" `
+            --add-data "optimizer\web;optimizer\web" `
+            --add-data "assets\driftweb-optimizer.ico;assets" `
+            --add-data "assets\driftweb-optimizer.png;assets" `
+            "Driftweb Optimizer.pyw"
+          Compress-Archive -Path "dist_portable\Driftweb Optimizer" -DestinationPath "dist\Driftweb-Optimizer-Portable.zip" -CompressionLevel Optimal -Force
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          $items = @(
+            (Get-Item "dist\Driftweb-Optimizer-Portable.zip"),
+            (Get-Item "dist\Driftweb Optimizer.exe")
+          )
+          $lines = foreach ($item in $items) {
+            $hash = (Get-FileHash $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($item.Name)"
+          }
+          $lines | Out-File -FilePath "dist\SHA256SUMS.txt" -Encoding utf8
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -60,17 +81,19 @@ jobs:
           name: "Driftweb Optimizer ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           files: |
+            dist/Driftweb-Optimizer-Portable.zip
             dist/Driftweb Optimizer.exe
             dist/SHA256SUMS.txt
           token: ${{ github.token }}
           body: |
             ## Driftweb Optimizer
 
-            Aplicativo desktop para **limpeza, análise e otimização do Windows 10/11**, com zero dependências externas em execução, interface moderna Midnight Slate Liquid Glass, 16 módulos individuais com chaves *Liga/Desliga* e limpeza segura do Registro com backup `.reg` automático.
+            Aplicativo desktop para **limpeza, análise e otimização do Windows 10/11**, com zero dependências externas em execução, interface moderna Midnight Slate Liquid Glass, 18 módulos individuais em grid de 2 colunas e limpeza segura do Registro com backup `.reg` automático.
 
-            ### Download direto
-            - **`Driftweb Optimizer.exe`** — executável standalone (não requer Python instalado; solicita elevação UAC de Administrador automaticamente ao abrir).
-            - **`SHA256SUMS.txt`** — hash SHA-256 para verificação de integridade do executável.
+            ### Download recomendado (Portátil .zip — menor chance de bloqueio de navegador/antivírus)
+            - **`Driftweb-Optimizer-Portable.zip`** *(Recomendado)* — pacote `--onedir` com metadados PE nativos: basta extrair a pasta e abrir `Driftweb Optimizer.exe`.
+            - **`Driftweb.Optimizer.exe`** — executável único standalone `--onefile` *(também usado pelo auto-updater)*.
+            - **`SHA256SUMS.txt`** — hashes SHA-256 para verificação de integridade de ambos os pacotes.
 
             ### Principais destaques
             - **18 módulos** em grid compacto de 2 colunas (**Limpeza (9)**, **Rede (4)** e **Sistema e Disco (5)**), incluindo **Cache de Navegadores** e **Otimização de Entrega e Miniaturas**

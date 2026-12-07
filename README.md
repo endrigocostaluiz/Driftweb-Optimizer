@@ -13,13 +13,13 @@
 
 <br /><br />
 
-<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe">
-  <img src="assets/download-button.svg" alt="Baixar Driftweb Optimizer (.exe) — Última Versão" width="440" />
+<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Portable.zip">
+  <img src="assets/download-button.svg" alt="Baixar Driftweb Optimizer (.zip) — Última Versão Portátil" width="440" />
 </a>
 
 <br />
 
-[Baixar Executável (.exe)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe) · [Ver todas as Releases e SHA-256](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest) · [O que é](#-o-que-é-e-para-que-serve) · [Módulos (18)](#-módulos-disponíveis-18) · [Como funciona](#-arquitetura-e-como-funciona) · [Como usar](#-como-baixar-e-usar)
+[Baixar Portátil (.zip)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Portable.zip) · [Baixar `.exe` único](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe) · [Ver todas as Releases e SHA-256](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest) · [O que é](#-o-que-é-e-para-que-serve) · [Módulos (18)](#-módulos-disponíveis-18) · [Como funciona](#-arquitetura-e-como-funciona) · [Como usar](#-como-baixar-e-usar)
 
 </div>
 
@@ -114,15 +114,15 @@ Driftweb Optimizer.pyw / .exe
 
 ## 🚀 Como baixar e usar
 
-### Opção 1 — Executável pronto (Recomendado, sem precisar de Python)
+### Opção 1 — Pacote portátil `.zip` (Recomendado, sem precisar de Python)
 
-<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe">
-  <img src="assets/download-button.svg" alt="Baixar Driftweb Optimizer (.exe) — Última Versão" width="440" />
+<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Portable.zip">
+  <img src="assets/download-button.svg" alt="Baixar Driftweb Optimizer (.zip) — Última Versão Portátil" width="440" />
 </a>
 
-1. Clique no botão acima para baixar direto **`Driftweb.Optimizer.exe`** da última versão (ou acesse [Releases e SHA-256](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest)).
-2. Dê um duplo clique no executável baixado e aceite o prompt do UAC para abrir com privilégios de Administrador.
-3. Nas próximas atualizações, o próprio aplicativo verifica, baixa e atualiza automaticamente pelo GitHub Releases.
+1. Clique no botão acima para baixar **`Driftweb-Optimizer-Portable.zip`** *(ou baixe o `.exe` único / SHA-256 na página de [Releases](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest))*.
+2. Extraia a pasta **`Driftweb Optimizer`** e abra **`Driftweb Optimizer.exe`**, aceitando o prompt do UAC para executar como Administrador.
+3. No `.exe` standalone (`--onefile`), o próprio aplicativo verifica, baixa e atualiza automaticamente nas próximas versões pelo GitHub Releases; no portátil `.zip`, você recebe aviso no painel com link direto para a nova versão.
 
 ### Opção 2 — Executar direto do código-fonte (Python 3.12+)
 ```powershell
