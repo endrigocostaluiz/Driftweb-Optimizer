@@ -34,8 +34,20 @@ from .updater import (
 )
 
 _CLI_PERCENT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
-_PERCENTAGE_TASK_IDS = frozenset(
-    ("dism_component_cleanup", "dism_restore", "sfc_scan", "defrag_optimize")
+_INTERNAL_LOG_PREFIXES = (
+    "---",
+    "Executando:",
+    "Aviso:",
+    "Limpando:",
+    "Liberados",
+    "Pulando",
+    "Pausando",
+    "Reiniciando",
+    "Backup .reg",
+    "Removido",
+    "Pasta não",
+    "Nenhum",
+    "Tempo limite",
 )
 
 
@@ -79,12 +91,14 @@ class OptimizerController:
         self._skip_event = threading.Event()
         self._on_restart_requested = on_restart_requested
         self._update_check_started = False
+        self._update_in_progress = False
         self._update_state: dict[str, Any] = {
             "stage": "idle",
             "version": "",
             "progress": 0,
             "message": "",
             "url": "",
+            "manual": False,
         }
         self._busy_mode: str = "idle"  # "idle" | "scanning" | "running"
         self._has_session_scan: bool = False
@@ -139,6 +153,7 @@ class OptimizerController:
         data["ram_used_fmt"] = format_bytes(snap.ram_used)
         data["ram_total_fmt"] = format_bytes(snap.ram_total)
         data["reclaimable_fmt"] = format_bytes(snap.total_reclaimable_bytes)
+        data["in_use_fmt"] = format_bytes(snap.in_use_bytes)
         return data
 
     def _serialize_scan(self, task_id: str, metrics: ScanMetrics | None) -> dict[str, Any] | None:
@@ -562,7 +577,7 @@ class OptimizerController:
             msg = f"Executando [{idx}/{total}]: {task.title}..."
             base_prog = ((idx - 1) / max(1, total)) * 100.0
             now = time.time()
-            init_prog = 0.0 if task.id in _PERCENTAGE_TASK_IDS else None
+            init_prog = 0.0
             with self._lock:
                 self._task_statuses[task.id] = TaskStatus.RUNNING
                 self._task_progress[task.id] = init_prog
@@ -619,6 +634,42 @@ class OptimizerController:
                 },
             )
 
+        def _apply_task_percent(pct: float, record_output: bool = False) -> None:
+            now = time.time()
+            clamped_cli = round(max(0.0, min(100.0, pct)), 1)
+            prog_val: float | None = None
+            task_prog_val: float | None = None
+            tid = str(run_ctx.get("task_id") or "")
+
+            with self._lock:
+                if record_output:
+                    self._last_output_at = now
+                if tid:
+                    prev_task = self._task_progress.get(tid)
+                    if prev_task is None or clamped_cli > prev_task:
+                        self._task_progress[tid] = clamped_cli
+                        task_prog_val = clamped_cli
+                    else:
+                        task_prog_val = prev_task
+                idx = int(run_ctx["idx"])
+                total = int(run_ctx["total"])
+                base = ((idx - 1) / total) * 100.0
+                slice_w = 100.0 / total
+                mapped = base + slice_w * (clamped_cli / 100.0)
+                if mapped > self._progress:
+                    self._progress = mapped
+                    prog_val = round(self._progress, 1)
+
+            if prog_val is not None or task_prog_val is not None:
+                payload: dict[str, Any] = {
+                    "task_id": tid,
+                    "task_progress": task_prog_val,
+                    "last_output_at": now,
+                }
+                if prog_val is not None:
+                    payload["progress"] = prog_val
+                self._publish("progress", payload)
+
         def on_log(line: str) -> None:
             if line != run_ctx.get("last_line"):
                 run_ctx["last_line"] = line
@@ -632,41 +683,14 @@ class OptimizerController:
                     lvl = "accent"
                 self._append_log(line, level=lvl)
 
-            now = time.time()
-            cli_pct = parse_cli_percent(line)
-            prog_val: float | None = None
-            task_prog_val: float | None = None
-            tid = str(run_ctx.get("task_id") or "")
-
-            with self._lock:
-                self._last_output_at = now
-                if cli_pct is not None:
-                    clamped_cli = round(max(0.0, min(100.0, cli_pct)), 1)
-                    if tid:
-                        prev_task = self._task_progress.get(tid)
-                        if prev_task is None or clamped_cli > prev_task:
-                            self._task_progress[tid] = clamped_cli
-                            task_prog_val = clamped_cli
-                        else:
-                            task_prog_val = prev_task
-                    idx = int(run_ctx["idx"])
-                    total = int(run_ctx["total"])
-                    base = ((idx - 1) / total) * 100.0
-                    slice_w = 100.0 / total
-                    mapped = base + slice_w * (clamped_cli / 100.0)
-                    if mapped > self._progress:
-                        self._progress = mapped
-                        prog_val = round(self._progress, 1)
-
-            if prog_val is not None or task_prog_val is not None:
-                payload: dict[str, Any] = {
-                    "task_id": tid,
-                    "task_progress": task_prog_val,
-                    "last_output_at": now,
-                }
-                if prog_val is not None:
-                    payload["progress"] = prog_val
-                self._publish("progress", payload)
+            cli_pct = (
+                None if line.startswith(_INTERNAL_LOG_PREFIXES) else parse_cli_percent(line)
+            )
+            if cli_pct is not None:
+                _apply_task_percent(cli_pct, record_output=True)
+            else:
+                with self._lock:
+                    self._last_output_at = time.time()
 
         def on_all_done(results: list[TaskResult]) -> None:
             freed_total = sum(r.freed_bytes for r in results)
@@ -729,7 +753,14 @@ class OptimizerController:
             )
 
             # Refresh reclaimable metrics quietly in background right after cleanup
-            self._refresh_scan_after_run()
+            self._refresh_scan_after_run(results)
+
+        with self._lock:
+            expected_counts = {
+                t.id: self._scan_results[t.id].file_count
+                for t in selected
+                if t.id in self._scan_results
+            }
 
         self.runner.run_selected(
             tasks=selected,
@@ -740,9 +771,14 @@ class OptimizerController:
             on_log=on_log,
             on_all_done=on_all_done,
             skip_event=self._skip_event,
+            on_task_progress=_apply_task_percent,
+            expected_counts=expected_counts,
         )
 
-    def _refresh_scan_after_run(self) -> None:
+    def _refresh_scan_after_run(self, results: list[TaskResult] | None = None) -> None:
+        cleaned_ok_ids = {
+            r.task_id for r in (results or []) if r.status == TaskStatus.DONE
+        }
         fresh_results: dict[str, ScanMetrics] = {}
         for task in self.tasks:
             if task.is_analyzable:
@@ -766,13 +802,32 @@ class OptimizerController:
                         "progress": 100.0,
                     },
                 )
-        total_bytes = sum(
-            m.total_bytes for tid, m in fresh_results.items() if tid != "registry_cleanup"
+        reclaimable_bytes = sum(
+            m.total_bytes
+            for tid, m in fresh_results.items()
+            if tid != "registry_cleanup" and tid not in cleaned_ok_ids
         )
-        total_files = sum(
-            m.file_count for tid, m in fresh_results.items() if tid != "registry_cleanup"
+        reclaimable_files = sum(
+            m.file_count
+            for tid, m in fresh_results.items()
+            if tid != "registry_cleanup" and tid not in cleaned_ok_ids
         )
-        snap = SystemInspector.build_snapshot(total_bytes, total_files)
+        in_use_bytes = sum(
+            m.total_bytes
+            for tid, m in fresh_results.items()
+            if tid != "registry_cleanup" and tid in cleaned_ok_ids
+        )
+        in_use_files = sum(
+            m.file_count
+            for tid, m in fresh_results.items()
+            if tid != "registry_cleanup" and tid in cleaned_ok_ids
+        )
+        snap = SystemInspector.build_snapshot(
+            reclaimable_bytes=reclaimable_bytes,
+            reclaimable_files=reclaimable_files,
+            in_use_bytes=in_use_bytes,
+            in_use_files=in_use_files,
+        )
         with self._lock:
             self._snapshot = snap
             self._has_session_scan = True
@@ -815,6 +870,7 @@ class OptimizerController:
         progress: int = 0,
         message: str = "",
         url: str = "",
+        manual: bool = False,
         broadcast: bool = True,
     ) -> None:
         payload = {
@@ -823,6 +879,7 @@ class OptimizerController:
             "progress": max(0, min(100, int(progress))),
             "message": message,
             "url": url,
+            "manual": manual,
         }
         with self._lock:
             self._update_state = dict(payload)
@@ -834,104 +891,142 @@ class OptimizerController:
             if self._update_check_started:
                 return
             self._update_check_started = True
+        self.check_updates_now(auto_apply=auto_apply, manual=False)
+
+    def check_updates_now(self, auto_apply: bool = True, manual: bool = True) -> bool:
+        with self._lock:
+            if self._update_in_progress:
+                return False
+            self._update_in_progress = True
         threading.Thread(
             target=self._update_worker,
-            args=(auto_apply,),
+            args=(auto_apply, manual),
             daemon=True,
         ).start()
+        return True
 
-    def _update_worker(self, auto_apply: bool) -> None:
-        self._set_update_state(stage="checking", broadcast=False)
-        release = check_for_update()
-        if not release:
-            self._set_update_state(stage="up_to_date", broadcast=False)
-            return
-
-        self._append_log(
-            f"Nova versão v{release.version} detectada no GitHub Releases.",
-            level="accent",
-        )
-
-        if not (auto_apply and can_self_update()):
+    def _update_worker(self, auto_apply: bool, manual: bool) -> None:
+        try:
             self._set_update_state(
-                stage="available",
-                version=release.version,
-                progress=0,
-                message=f"Nova versão v{release.version} disponível no GitHub!",
-                url=release.html_url,
+                stage="checking",
+                message="Verificando atualizações no GitHub..." if manual else "",
+                manual=manual,
+                broadcast=manual,
             )
-            return
+            try:
+                release = check_for_update(raise_on_error=manual)
+            except Exception:
+                self._set_update_state(
+                    stage="error",
+                    message="Não foi possível verificar atualizações (verifique sua conexão).",
+                    manual=True,
+                )
+                return
 
-        with self._lock:
-            mode = self._busy_mode
-        if mode == "running":
-            self._set_update_state(
-                stage="available",
-                version=release.version,
-                progress=0,
-                message=f"Nova versão v{release.version} disponível (finalize a otimização para atualizar).",
-                url=release.html_url,
+            if not release:
+                self._set_update_state(
+                    stage="up_to_date",
+                    version=APP_VERSION,
+                    message=f"Você já está na versão mais recente (v{APP_VERSION})." if manual else "",
+                    manual=manual,
+                    broadcast=manual,
+                )
+                return
+
+            self._append_log(
+                f"Nova versão v{release.version} detectada no GitHub Releases.",
+                level="accent",
             )
-            return
 
-        if mode == "scanning":
-            self.cancel()
-            deadline = time.monotonic() + 3.0
-            while time.monotonic() < deadline:
-                with self._lock:
-                    if self._busy_mode == "idle":
-                        break
-                time.sleep(0.1)
-
-        current_exe = Path(sys.executable)
-        new_exe = current_exe.with_name(f"{current_exe.name}.new")
-        last_pct = -1
-
-        self._set_update_state(
-            stage="downloading",
-            version=release.version,
-            progress=0,
-            message=f"Baixando atualização v{release.version}...",
-            url=release.html_url,
-        )
-
-        def _on_dl_progress(downloaded: int, total: int) -> None:
-            nonlocal last_pct
-            if total <= 0:
+            if not (auto_apply and can_self_update()):
+                self._set_update_state(
+                    stage="available",
+                    version=release.version,
+                    progress=0,
+                    message=f"Nova versão v{release.version} disponível no GitHub!",
+                    url=release.html_url,
+                    manual=manual,
+                )
                 return
-            pct = max(0, min(100, int((downloaded * 100) / total)))
-            if pct == last_pct or (pct - last_pct < 3 and pct < 100):
+
+            with self._lock:
+                mode = self._busy_mode
+            if mode == "running":
+                self._set_update_state(
+                    stage="available",
+                    version=release.version,
+                    progress=0,
+                    message=f"Nova versão v{release.version} disponível (finalize a otimização para atualizar).",
+                    url=release.html_url,
+                    manual=manual,
+                )
                 return
-            last_pct = pct
+
+            if mode == "scanning":
+                self.cancel()
+                deadline = time.monotonic() + 3.0
+                while time.monotonic() < deadline:
+                    with self._lock:
+                        if self._busy_mode == "idle":
+                            break
+                    time.sleep(0.1)
+
+            current_exe = Path(sys.executable)
+            new_exe = current_exe.with_name(f"{current_exe.name}.new")
+            last_pct = -1
+
             self._set_update_state(
                 stage="downloading",
                 version=release.version,
-                progress=pct,
-                message=f"Baixando Driftweb Optimizer v{release.version}... {pct}%",
-                url=release.html_url,
-            )
-
-        try:
-            download_update(release, new_exe, on_progress=_on_dl_progress)
-            launch_replace_and_restart(current_exe, new_exe, os.getpid())
-        except Exception as exc:
-            self._append_log(f"Falha ao baixar atualização automática: {exc}", level="warning")
-            self._set_update_state(
-                stage="available",
-                version=release.version,
                 progress=0,
-                message=f"Nova versão v{release.version} disponível para download manual.",
+                message=f"Baixando atualização v{release.version}...",
                 url=release.html_url,
+                manual=manual,
             )
-            return
 
-        self._set_update_state(
-            stage="restarting",
-            version=release.version,
-            progress=100,
-            message=f"Atualização v{release.version} pronta. Reiniciando...",
-            url=release.html_url,
-        )
-        time.sleep(0.6)
-        if self._on_restart_requested:
-            self._on_restart_requested()
+            def _on_dl_progress(downloaded: int, total: int) -> None:
+                nonlocal last_pct
+                if total <= 0:
+                    return
+                pct = max(0, min(100, int((downloaded * 100) / total)))
+                if pct == last_pct or (pct - last_pct < 3 and pct < 100):
+                    return
+                last_pct = pct
+                self._set_update_state(
+                    stage="downloading",
+                    version=release.version,
+                    progress=pct,
+                    message=f"Baixando Driftweb Optimizer v{release.version}... {pct}%",
+                    url=release.html_url,
+                    manual=manual,
+                )
+
+            try:
+                download_update(release, new_exe, on_progress=_on_dl_progress)
+                launch_replace_and_restart(current_exe, new_exe, os.getpid())
+            except Exception as exc:
+                self._append_log(f"Falha ao baixar atualização automática: {exc}", level="warning")
+                self._set_update_state(
+                    stage="available",
+                    version=release.version,
+                    progress=0,
+                    message=f"Nova versão v{release.version} disponível para download manual.",
+                    url=release.html_url,
+                    manual=manual,
+                )
+                return
+
+            self._set_update_state(
+                stage="restarting",
+                version=release.version,
+                progress=100,
+                message=f"Atualização v{release.version} pronta. Reiniciando...",
+                url=release.html_url,
+                manual=manual,
+            )
+            time.sleep(0.6)
+            if self._on_restart_requested:
+                self._on_restart_requested()
+        finally:
+            with self._lock:
+                self._update_in_progress = False

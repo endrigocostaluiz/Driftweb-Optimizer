@@ -132,6 +132,7 @@ def check_for_update(
     current_version: str = APP_VERSION,
     repo: str = GITHUB_REPO,
     timeout: float = 5.0,
+    raise_on_error: bool = False,
 ) -> ReleaseInfo | None:
     """Query GitHub latest release; return ReleaseInfo if a newer valid release exists."""
     api_url = f"https://api.github.com/repos/{repo}/releases/latest"
@@ -139,6 +140,8 @@ def check_for_update(
         raw = _http_get_bytes(api_url, accept="application/vnd.github+json", timeout=timeout)
         data = json.loads(raw.decode("utf-8"))
     except (OSError, urllib.error.URLError, ValueError, UnicodeDecodeError):
+        if raise_on_error:
+            raise
         return None
 
     if not isinstance(data, dict) or data.get("draft") or data.get("prerelease"):

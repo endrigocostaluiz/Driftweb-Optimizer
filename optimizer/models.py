@@ -57,6 +57,7 @@ class TaskResult:
     freed_bytes: int = 0
     deleted_files: int = 0
     skipped_files: int = 0
+    skipped_bytes: int = 0
     return_code: int = 0
     requires_reboot: bool = False
 
@@ -76,5 +77,8 @@ class SystemSnapshot:
     health_color: str = "#38BDF8"
     total_reclaimable_bytes: int = 0
     total_reclaimable_files: int = 0
+    in_use_bytes: int = 0
+    in_use_files: int = 0
+    health_factors: list[str] = field(default_factory=list)
     scanned_at: str = ""
     extra: dict[str, str] = field(default_factory=dict)

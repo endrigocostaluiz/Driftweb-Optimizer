@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+import encodings.utf_16_le  # noqa: F401 - ensure codec is preloaded before temp cleanup
 import os
 from pathlib import Path
 import re
@@ -259,6 +260,8 @@ class RegistryCleaner:
         backup_dir: Path | None = None,
         cancel_event: threading.Event | None = None,
         on_log: LogCallback | None = None,
+        skip_event: threading.Event | None = None,
+        on_progress: Callable[[float], None] | None = None,
     ) -> tuple[int, int, Path | None]:
         if not issues:
             return 0, 0, None
@@ -270,18 +273,22 @@ class RegistryCleaner:
 
         removed = 0
         skipped = 0
+        total = max(1, len(issues))
+        processed = 0
 
         grouped: dict[str, list[RegistryIssue]] = {}
         for issue in issues:
             grouped.setdefault(issue.subkey, []).append(issue)
 
         for subkey, items in grouped.items():
-            if cancel_event and cancel_event.is_set():
+            if (cancel_event and cancel_event.is_set()) or (skip_event and skip_event.is_set()):
                 break
             try:
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_SET_VALUE) as handle:
                     for item in items:
-                        if cancel_event and cancel_event.is_set():
+                        if (cancel_event and cancel_event.is_set()) or (
+                            skip_event and skip_event.is_set()
+                        ):
                             break
                         try:
                             winreg.DeleteValue(handle, item.value_name)
@@ -290,7 +297,13 @@ class RegistryCleaner:
                                 on_log(f"Removido ({item.category_label}): {item.value_name}")
                         except OSError:
                             skipped += 1
+                        processed += 1
+                        if on_progress:
+                            on_progress(min(99.0, round((processed / total) * 100.0, 1)))
             except OSError:
                 skipped += len(items)
+                processed += len(items)
+                if on_progress:
+                    on_progress(min(99.0, round((processed / total) * 100.0, 1)))
 
         return removed, skipped, backup_path

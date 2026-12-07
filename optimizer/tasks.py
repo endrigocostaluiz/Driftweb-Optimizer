@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from typing import Callable
 
 from .models import OptimizationTask, ScanMetrics, TaskCategory, TaskResult, TaskStatus
@@ -16,6 +17,7 @@ from .registry_cleaner import RegistryCleaner
 from .system_info import (
     empty_recycle_bin,
     format_bytes,
+    is_protected_runtime_path,
     is_reparse_point,
     query_recycle_bin,
     scan_directories,
@@ -349,14 +351,23 @@ def clean_directory_contents(
     root_dir: Path,
     cancel_event: threading.Event | None = None,
     on_log: LogCallback | None = None,
+    skip_event: threading.Event | None = None,
+    on_progress: Callable[[int], None] | None = None,
+    _state: dict[str, float | int] | None = None,
 ) -> tuple[int, int, int]:
     """Delete files and child directories inside root_dir without deleting root_dir itself."""
-    if not root_dir.exists() or not root_dir.is_dir() or is_reparse_point(root_dir):
+    if (
+        not root_dir.exists()
+        or not root_dir.is_dir()
+        or is_reparse_point(root_dir)
+        or is_protected_runtime_path(root_dir)
+    ):
         return 0, 0, 0
 
     freed_bytes = 0
     deleted_files = 0
     skipped_files = 0
+    progress_state = _state if _state is not None else {"seen": 0, "last_emit": time.monotonic()}
 
     try:
         entries = list(os.scandir(root_dir))
@@ -364,12 +375,16 @@ def clean_directory_contents(
         return 0, 0, 1
 
     for entry in entries:
-        if cancel_event and cancel_event.is_set():
+        if (cancel_event and cancel_event.is_set()) or (skip_event and skip_event.is_set()):
             break
 
         entry_path = Path(entry.path)
         try:
-            if entry.is_symlink() or is_reparse_point(entry_path):
+            if (
+                entry.is_symlink()
+                or is_reparse_point(entry_path)
+                or is_protected_runtime_path(entry_path)
+            ):
                 skipped_files += 1
                 continue
 
@@ -378,6 +393,9 @@ def clean_directory_contents(
                     entry_path,
                     cancel_event=cancel_event,
                     on_log=on_log,
+                    skip_event=skip_event,
+                    on_progress=on_progress,
+                    _state=progress_state,
                 )
                 freed_bytes += sub_freed
                 deleted_files += sub_del
@@ -402,6 +420,14 @@ def clean_directory_contents(
                     deleted_files += 1
                 except OSError:
                     skipped_files += 1
+                    progress_state["skipped_bytes"] = int(progress_state.get("skipped_bytes", 0)) + size
+
+                progress_state["seen"] = int(progress_state["seen"]) + 1
+                if on_progress is not None:
+                    now = time.monotonic()
+                    if now - float(progress_state["last_emit"]) >= 0.15:
+                        progress_state["last_emit"] = now
+                        on_progress(int(progress_state["seen"]))
         except OSError:
             skipped_files += 1
 
@@ -411,6 +437,11 @@ def clean_directory_contents(
 _HEAVY_SERVICING_TASKS = frozenset(
     ("dism_component_cleanup", "dism_restore", "sfc_scan", "defrag_optimize")
 )
+_FAST_CMD_TIMEOUTS: dict[str, float] = {
+    "flush_dns": 30.0,
+    "arp_cache": 30.0,
+    "winsock_reset": 30.0,
+}
 
 
 def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
@@ -452,6 +483,7 @@ def run_command_streaming(
     on_log: LogCallback | None = None,
     on_proc_started: Callable[[subprocess.Popen[bytes]], None] | None = None,
     skip_event: threading.Event | None = None,
+    timeout_seconds: float | None = None,
 ) -> int:
     """Run a Windows CLI command hidden, streaming live output lines via on_log."""
     creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -556,12 +588,19 @@ def run_command_streaming(
     reader_thread = threading.Thread(target=_reader, daemon=True)
     reader_thread.start()
 
+    started_at = time.monotonic()
+    timed_out = False
     while True:
         should_stop = (cancel_event is not None and cancel_event.is_set()) or (
             skip_event is not None and skip_event.is_set()
         )
         if should_stop:
             _terminate_process_tree(proc)
+            break
+        if timeout_seconds is not None and (time.monotonic() - started_at) >= timeout_seconds:
+            timed_out = True
+            _terminate_process_tree(proc)
+            _emit_line("Tempo limite atingido; encerrando comando para evitar travamento.")
             break
         try:
             proc.wait(timeout=0.2)
@@ -570,6 +609,8 @@ def run_command_streaming(
             continue
 
     reader_thread.join(timeout=1.0)
+    if timed_out:
+        return -124
     return int(proc.returncode if proc.returncode is not None else -1)
 
 
@@ -644,9 +685,12 @@ class TaskRunner:
         on_log: LogCallback,
         on_all_done: Callable[[list[TaskResult]], None],
         skip_event: threading.Event | None = None,
+        on_task_progress: Callable[[float], None] | None = None,
+        expected_counts: dict[str, int] | None = None,
     ) -> None:
         results: list[TaskResult] = []
         total = len(tasks)
+        counts = expected_counts or {}
 
         for idx, task in enumerate(tasks, start=1):
             if skip_event is not None:
@@ -677,7 +721,14 @@ class TaskRunner:
                 on_task_done(res, idx, total)
                 continue
 
-            res = self._execute_single(task, cancel_event, on_log, skip_event=skip_event)
+            res = self._execute_single(
+                task,
+                cancel_event,
+                on_log,
+                skip_event=skip_event,
+                on_task_progress=on_task_progress,
+                expected_count=counts.get(task.id, 0),
+            )
             results.append(res)
             on_task_done(res, idx, total)
 
@@ -689,21 +740,49 @@ class TaskRunner:
         cancel_event: threading.Event,
         on_log: LogCallback,
         skip_event: threading.Event | None = None,
+        on_task_progress: Callable[[float], None] | None = None,
+        expected_count: int = 0,
     ) -> TaskResult:
         if task.id == "recycle_bin":
-            return self._run_recycle_bin(task, on_log)
+            return self._run_recycle_bin(task, on_log, on_task_progress=on_task_progress)
 
         if task.id == "registry_cleanup":
-            return self._run_registry_cleanup(task, cancel_event, on_log)
+            return self._run_registry_cleanup(
+                task,
+                cancel_event,
+                on_log,
+                skip_event=skip_event,
+                on_task_progress=on_task_progress,
+            )
 
         if task.id == "windows_update_cache":
-            return self._run_windows_update_cache(task, cancel_event, on_log)
+            return self._run_windows_update_cache(
+                task,
+                cancel_event,
+                on_log,
+                skip_event=skip_event,
+                on_task_progress=on_task_progress,
+                expected_count=expected_count,
+            )
 
         if task.is_analyzable:
-            return self._clean_task_dirs(task, cancel_event, on_log)
+            return self._clean_task_dirs(
+                task,
+                cancel_event,
+                on_log,
+                skip_event=skip_event,
+                on_task_progress=on_task_progress,
+                expected_count=expected_count,
+            )
 
         if task.id == "renew_ip":
-            return self._run_renew_ip(task, cancel_event, on_log, skip_event=skip_event)
+            return self._run_renew_ip(
+                task,
+                cancel_event,
+                on_log,
+                skip_event=skip_event,
+                on_task_progress=on_task_progress,
+            )
 
         cmd_map = {
             "flush_dns": ["ipconfig", "/flushdns"],
@@ -737,10 +816,7 @@ class TaskRunner:
 
         on_log(f"Executando: {' '.join(cmd)}")
         if task.id in _HEAVY_SERVICING_TASKS:
-            on_log(
-                "Aviso: etapa pesada do Windows — pode levar vários minutos e pausar "
-                "temporariamente (ex.: 20%) enquanto processa componentes."
-            )
+            on_log("Aviso: esta etapa do Windows pode demorar alguns minutos.")
 
         rc = run_command_streaming(
             cmd,
@@ -748,6 +824,7 @@ class TaskRunner:
             on_log=on_log,
             on_proc_started=self._set_active_proc,
             skip_event=skip_event,
+            timeout_seconds=_FAST_CMD_TIMEOUTS.get(task.id),
         )
         self._set_active_proc(None)
 
@@ -791,6 +868,9 @@ class TaskRunner:
         task: OptimizationTask,
         cancel_event: threading.Event,
         on_log: LogCallback,
+        skip_event: threading.Event | None = None,
+        on_task_progress: Callable[[float], None] | None = None,
+        expected_count: int = 0,
     ) -> TaskResult:
         paths = TaskRegistry.get_target_paths(task.id)
         total_freed = 0
@@ -798,22 +878,52 @@ class TaskRunner:
         total_skipped = 0
         any_exists = False
 
+        denom = max(expected_count, 0)
+        if denom == 0:
+            for target in paths:
+                if target.exists() and target.is_dir():
+                    try:
+                        denom += sum(1 for _ in os.scandir(target))
+                    except OSError:
+                        pass
+        denom = max(denom, 1)
+
+        def _dir_prog(seen: int) -> None:
+            if on_task_progress is None:
+                return
+            est = max(denom, seen + 1) if seen >= denom else denom
+            pct = min(99.0, max(1.0, round((seen / est) * 100.0, 1)))
+            on_task_progress(pct)
+
+        dir_state: dict[str, float | int] = {
+            "seen": 0,
+            "last_emit": time.monotonic(),
+            "skipped_bytes": 0,
+        }
+
         for target in paths:
-            if cancel_event.is_set():
+            if cancel_event.is_set() or (skip_event is not None and skip_event.is_set()):
                 break
             if not target.exists():
                 on_log(f"Pasta não encontrada (ok): {target}")
                 continue
             any_exists = True
             on_log(f"Limpando: {target}")
+            if on_task_progress is not None:
+                on_task_progress(5.0)
             freed, deleted, skipped = clean_directory_contents(
                 target,
                 cancel_event=cancel_event,
                 on_log=on_log,
+                skip_event=skip_event,
+                on_progress=_dir_prog,
+                _state=dir_state,
             )
             total_freed += freed
             total_deleted += deleted
             total_skipped += skipped
+
+        total_skipped_bytes = int(dir_state.get("skipped_bytes", 0))
 
         if cancel_event.is_set():
             return TaskResult(
@@ -823,6 +933,18 @@ class TaskRunner:
                 freed_bytes=total_freed,
                 deleted_files=total_deleted,
                 skipped_files=total_skipped,
+                skipped_bytes=total_skipped_bytes,
+            )
+
+        if skip_event is not None and skip_event.is_set():
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.CANCELLED,
+                message="Etapa pulada pelo usuário.",
+                freed_bytes=total_freed,
+                deleted_files=total_deleted,
+                skipped_files=total_skipped,
+                skipped_bytes=total_skipped_bytes,
             )
 
         if not any_exists:
@@ -842,15 +964,23 @@ class TaskRunner:
             freed_bytes=total_freed,
             deleted_files=total_deleted,
             skipped_files=total_skipped,
+            skipped_bytes=total_skipped_bytes,
         )
 
-    def _run_recycle_bin(self, task: OptimizationTask, on_log: LogCallback) -> TaskResult:
+    def _run_recycle_bin(
+        self,
+        task: OptimizationTask,
+        on_log: LogCallback,
+        on_task_progress: Callable[[float], None] | None = None,
+    ) -> TaskResult:
         pre = query_recycle_bin()
         if pre.file_count == 0 and pre.total_bytes == 0:
             msg = "Lixeira já está vazia."
             on_log(msg)
             return TaskResult(task_id=task.id, status=TaskStatus.DONE, message=msg)
 
+        if on_task_progress is not None:
+            on_task_progress(50.0)
         ok, hr = empty_recycle_bin()
         if ok:
             msg = f"Lixeira esvaziada: {format_bytes(pre.total_bytes)} ({pre.file_count} itens)."
@@ -877,6 +1007,8 @@ class TaskRunner:
         task: OptimizationTask,
         cancel_event: threading.Event,
         on_log: LogCallback,
+        skip_event: threading.Event | None = None,
+        on_task_progress: Callable[[float], None] | None = None,
     ) -> TaskResult:
         cleaner = RegistryCleaner()
         issues = cleaner.scan(cancel_event=cancel_event)
@@ -885,6 +1017,12 @@ class TaskRunner:
                 task_id=task.id,
                 status=TaskStatus.CANCELLED,
                 message="Análise do registro cancelada.",
+            )
+        if skip_event is not None and skip_event.is_set():
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.CANCELLED,
+                message="Etapa pulada pelo usuário.",
             )
         if not issues:
             msg = "Nenhum erro órfão encontrado no registro."
@@ -896,6 +1034,8 @@ class TaskRunner:
                 issues,
                 cancel_event=cancel_event,
                 on_log=on_log,
+                skip_event=skip_event,
+                on_progress=on_task_progress,
             )
         except OSError as exc:
             msg = f"Falha ao gerar backup .reg; limpeza abortada por segurança: {exc}"
@@ -905,6 +1045,23 @@ class TaskRunner:
                 status=TaskStatus.ERROR,
                 message=msg,
                 return_code=-1,
+            )
+
+        if cancel_event.is_set():
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.CANCELLED,
+                message="Limpeza do registro cancelada.",
+                deleted_files=removed,
+                skipped_files=skipped,
+            )
+        if skip_event is not None and skip_event.is_set():
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.CANCELLED,
+                message="Etapa pulada pelo usuário.",
+                deleted_files=removed,
+                skipped_files=skipped,
             )
 
         backup_note = f" Backup: {backup_path.name}" if backup_path else ""
@@ -923,6 +1080,9 @@ class TaskRunner:
         task: OptimizationTask,
         cancel_event: threading.Event,
         on_log: LogCallback,
+        skip_event: threading.Event | None = None,
+        on_task_progress: Callable[[float], None] | None = None,
+        expected_count: int = 0,
     ) -> TaskResult:
         stopped_service = False
         on_log("Pausando serviço Windows Update (wuauserv)...")
@@ -931,21 +1091,38 @@ class TaskRunner:
             cancel_event=None,
             on_log=on_log,
             on_proc_started=self._set_active_proc,
+            timeout_seconds=35.0,
         )
         self._set_active_proc(None)
         if rc_stop == 0:
             stopped_service = True
+        if on_task_progress is not None:
+            on_task_progress(10.0)
+
+        def _scaled_dir_prog(pct: float) -> None:
+            if on_task_progress is not None:
+                on_task_progress(round(15.0 + (pct / 100.0) * 75.0, 1))
 
         try:
-            return self._clean_task_dirs(task, cancel_event, on_log)
+            return self._clean_task_dirs(
+                task,
+                cancel_event,
+                on_log,
+                skip_event=skip_event,
+                on_task_progress=_scaled_dir_prog,
+                expected_count=expected_count,
+            )
         finally:
             if stopped_service:
+                if on_task_progress is not None:
+                    on_task_progress(95.0)
                 on_log("Reiniciando serviço Windows Update (wuauserv)...")
                 run_command_streaming(
                     ["net", "start", "wuauserv"],
                     cancel_event=None,
                     on_log=on_log,
                     on_proc_started=self._set_active_proc,
+                    timeout_seconds=35.0,
                 )
                 self._set_active_proc(None)
 
@@ -955,6 +1132,7 @@ class TaskRunner:
         cancel_event: threading.Event,
         on_log: LogCallback,
         skip_event: threading.Event | None = None,
+        on_task_progress: Callable[[float], None] | None = None,
     ) -> TaskResult:
         on_log("Executando: ipconfig /release")
         rc_rel = run_command_streaming(
@@ -963,8 +1141,11 @@ class TaskRunner:
             on_log=on_log,
             on_proc_started=self._set_active_proc,
             skip_event=skip_event,
+            timeout_seconds=45.0,
         )
         self._set_active_proc(None)
+        if on_task_progress is not None:
+            on_task_progress(50.0)
 
         # Always run /renew after /release so the user is not left without network connectivity
         on_log("Executando: ipconfig /renew")
@@ -973,6 +1154,7 @@ class TaskRunner:
             cancel_event=None,
             on_log=on_log,
             on_proc_started=self._set_active_proc,
+            timeout_seconds=45.0,
         )
         self._set_active_proc(None)
 
@@ -981,6 +1163,14 @@ class TaskRunner:
                 task_id=task.id,
                 status=TaskStatus.CANCELLED,
                 message="Cancelado após restaurar renovação de IP.",
+                return_code=rc_ren,
+            )
+
+        if skip_event is not None and skip_event.is_set():
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.CANCELLED,
+                message="Etapa pulada após restaurar renovação de IP.",
                 return_code=rc_ren,
             )
 

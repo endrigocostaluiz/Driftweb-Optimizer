@@ -20,7 +20,7 @@ import winreg
 from optimizer.app import find_app_browser, maybe_elevate_on_startup
 from optimizer.config import AppConfig, ConfigStore
 from optimizer.controller import OptimizerController, parse_cli_percent
-from optimizer.models import OptimizationTask, TaskCategory, TaskStatus
+from optimizer.models import OptimizationTask, ScanMetrics, TaskCategory, TaskResult, TaskStatus
 from optimizer.registry_cleaner import (
     RegistryCleaner,
     RegistryIssue,
@@ -28,7 +28,14 @@ from optimizer.registry_cleaner import (
     is_safe_orphan_path,
 )
 from optimizer.server import OptimizerServer
-from optimizer.system_info import calculate_health_score, format_bytes, query_recycle_bin, scan_directories
+from optimizer.system_info import (
+    calculate_health_score,
+    explain_health_score,
+    format_bytes,
+    is_protected_runtime_path,
+    query_recycle_bin,
+    scan_directories,
+)
 from optimizer.tasks import (
     TaskRegistry,
     TaskRunner,
@@ -168,6 +175,14 @@ class TestDecodingAndHealth(unittest.TestCase):
 
         score_bad, _, _ = calculate_health_score(5 * 1024**3, 95.0, 92.0, True)
         self.assertLess(score_bad, score_good)
+
+    def test_explain_health_score_factors(self) -> None:
+        self.assertEqual(explain_health_score(0, 50.0, 60.0, False), [])
+        factors = explain_health_score(600 * 1024 * 1024, 60.0, 84.3, True)
+        self.assertEqual(len(factors), 3)
+        self.assertIn("-12", factors[0])
+        self.assertEqual(factors[1], "RAM (84%): -8")
+        self.assertEqual(factors[2], "Reinício pendente: -10")
 
     def test_registry_contains_all_sixteen_tasks_with_benefits(self) -> None:
         tasks = TaskRegistry.get_tasks()
@@ -548,25 +563,34 @@ class TestControllerAndServer(unittest.TestCase):
         runner = TaskRunner()
         captured_cmds: list[list[str]] = []
 
-        def _fake_stream(cmd, cancel_event=None, on_log=None, on_proc_started=None, skip_event=None):
+        def _fake_stream(
+            cmd,
+            cancel_event=None,
+            on_log=None,
+            on_proc_started=None,
+            skip_event=None,
+            timeout_seconds=None,
+        ):
             captured_cmds.append(list(cmd))
             if skip_event is not None:
                 skip_event.set()
             return 1
 
+        logged: list[str] = []
         with patch("optimizer.tasks.shutil.which", return_value="C:\\Windows\\System32\\DISM.exe"), patch(
             "optimizer.tasks.run_command_streaming", side_effect=_fake_stream
         ):
             res = runner._execute_single(
                 dism_task,
                 threading.Event(),
-                lambda _line: None,
+                logged.append,
                 skip_event=threading.Event(),
             )
         self.assertTrue(captured_cmds)
         self.assertIn("/NoRestart", captured_cmds[0])
         self.assertEqual(res.status, TaskStatus.CANCELLED)
         self.assertEqual(res.message, "Etapa pulada pelo usuário.")
+        self.assertFalse(any("%" in line for line in logged))
 
 
 class TestUpdater(unittest.TestCase):
@@ -682,6 +706,163 @@ class TestUpdater(unittest.TestCase):
         self.assertIn("--skip-update", script)
         self.assertIn("$backupExe", script)
         self.assertIn("Move-Item", script)
+
+    def test_meipass_protected_from_temp_scan_and_clean(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            temp_root = Path(tmp)
+            meipass_dir = temp_root / "_MEI999999"
+            meipass_dir.mkdir()
+            base_zip = meipass_dir / "base_library.zip"
+            base_zip.write_bytes(b"zipdata")
+            junk_file = temp_root / "stale_cache.tmp"
+            junk_file.write_bytes(b"12345")
+            ps_script = temp_root / "driftweb-update-1234.ps1"
+            ps_script.write_text("# updater", encoding="utf-8")
+
+            with patch.object(sys, "_MEIPASS", str(meipass_dir), create=True):
+                self.assertFalse(is_protected_runtime_path(temp_root))
+                self.assertTrue(is_protected_runtime_path(meipass_dir))
+                self.assertTrue(is_protected_runtime_path(base_zip))
+                self.assertTrue(is_protected_runtime_path(ps_script))
+
+                metrics = scan_directories([temp_root])
+                self.assertEqual(metrics.file_count, 1)
+                self.assertEqual(metrics.total_bytes, 5)
+
+                freed, deleted, skipped = clean_directory_contents(temp_root)
+                self.assertEqual(freed, 5)
+                self.assertEqual(deleted, 1)
+                self.assertGreaterEqual(skipped, 2)
+                self.assertTrue(base_zip.exists())
+                self.assertTrue(ps_script.exists())
+                self.assertFalse(junk_file.exists())
+
+    def test_run_command_streaming_timeout_and_progress_skip(self) -> None:
+        lines: list[str] = []
+        rc = run_command_streaming(
+            [sys.executable, "-c", "import time; time.sleep(5)"],
+            on_log=lines.append,
+            timeout_seconds=0.3,
+        )
+        self.assertEqual(rc, -124)
+        self.assertTrue(any("Tempo limite" in line for line in lines))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "cache"
+            target.mkdir()
+            for i in range(5):
+                (target / f"f{i}.tmp").write_bytes(b"x")
+            skip = threading.Event()
+            seen: list[int] = []
+
+            def _on_prog(count: int) -> None:
+                seen.append(count)
+                skip.set()
+
+            freed, deleted, _ = clean_directory_contents(
+                target,
+                skip_event=skip,
+                on_progress=_on_prog,
+                _state={"seen": 0, "last_emit": 0.0},
+            )
+            self.assertEqual(freed, 1)
+            self.assertEqual(deleted, 1)
+            self.assertEqual(seen, [1])
+
+        cleaner = RegistryCleaner()
+        issue = RegistryIssue(
+            root_name="HKEY_CURRENT_USER",
+            subkey=r"Software\Microsoft\Windows\CurrentVersion\Run",
+            value_name="FakeApp",
+            value_data=r"C:\Missing\app.exe",
+            value_type=winreg.REG_SZ,
+            missing_target=r"C:\Missing\app.exe",
+            category_label="Inicialização órfã (Run)",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            skip_reg = threading.Event()
+            reg_prog: list[float] = []
+            with patch("optimizer.registry_cleaner.winreg.OpenKey"), patch(
+                "optimizer.registry_cleaner.winreg.DeleteValue"
+            ):
+                removed, skipped, backup = cleaner.clean(
+                    [issue, issue],
+                    backup_dir=Path(tmp),
+                    skip_event=skip_reg,
+                    on_progress=lambda p: (reg_prog.append(p), skip_reg.set()),
+                )
+            self.assertIsNotNone(backup)
+            assert backup is not None
+            self.assertTrue(backup.exists())
+            self.assertEqual(removed, 1)
+            self.assertEqual(skipped, 0)
+            self.assertEqual(reg_prog, [50.0])
+
+    def test_manual_update_check_route(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = OptimizerController(config_store=ConfigStore(Path(tmp) / "cfg.json"))
+            srv = OptimizerServer(controller=ctrl, auto_shutdown=False)
+            srv.start()
+            try:
+                with patch("optimizer.controller.check_for_update", return_value=None):
+                    req = Request(
+                        f"{srv.base_url}/api/update/check",
+                        data=b"{}",
+                        headers={
+                            "X-Auth-Token": srv.auth_token,
+                            "Content-Type": "application/json",
+                        },
+                        method="POST",
+                    )
+                    with urlopen(req) as resp:
+                        self.assertEqual(resp.status, 200)
+                        body = json.loads(resp.read().decode("utf-8"))
+                        self.assertIn("started", body)
+
+                    deadline = time.monotonic() + 2.0
+                    st = ctrl.get_state()
+                    while time.monotonic() < deadline:
+                        st = ctrl.get_state()
+                        if st["update"]["stage"] == "up_to_date":
+                            break
+                        time.sleep(0.05)
+
+                    self.assertEqual(st["update"]["stage"], "up_to_date")
+                    self.assertTrue(st["update"]["manual"])
+                    self.assertIn("versão mais recente", st["update"]["message"])
+            finally:
+                srv.stop()
+
+    def test_refresh_scan_after_run_excludes_locked_files_from_reclaimable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = OptimizerController(config_store=ConfigStore(Path(tmp) / "cfg.json"))
+            locked_metrics = ScanMetrics(exists=True, total_bytes=600 * 1024 * 1024, file_count=12)
+            empty_metrics = ScanMetrics(exists=True, total_bytes=0, file_count=0)
+
+            def _fake_scan(paths):
+                joined = "|".join(str(p).lower() for p in paths)
+                if "nvidia" in joined:
+                    return locked_metrics
+                return empty_metrics
+
+            with patch("optimizer.controller.scan_directories", side_effect=_fake_scan), patch(
+                "optimizer.controller.query_recycle_bin", return_value=empty_metrics
+            ), patch("optimizer.controller.RegistryCleaner.scan", return_value=[]), patch(
+                "optimizer.system_info.get_disk_info", return_value=(600, 1000, 60.0)
+            ), patch(
+                "optimizer.system_info.get_ram_info", return_value=(16, 32, 50.0)
+            ), patch(
+                "optimizer.system_info.has_pending_reboot", return_value=False
+            ):
+                ctrl._refresh_scan_after_run(
+                    [TaskResult(task_id="nvidia_cache", status=TaskStatus.DONE, message="ok")]
+                )
+                snap = ctrl.get_state()["snapshot"]
+                self.assertEqual(snap["total_reclaimable_bytes"], 0)
+                self.assertEqual(snap["total_reclaimable_files"], 0)
+                self.assertEqual(snap["in_use_bytes"], 600 * 1024 * 1024)
+                self.assertEqual(snap["in_use_files"], 12)
+                self.assertEqual(snap["health_score"], 100)
 
 
 if __name__ == "__main__":

@@ -176,6 +176,23 @@ def is_reparse_point(path: Path) -> bool:
         return True
 
 
+def is_protected_runtime_path(path: Path) -> bool:
+    """Protect active PyInstaller _MEIPASS runtime directory and active updater scripts."""
+    name_lower = path.name.lower()
+    if name_lower.startswith("driftweb-update-") and name_lower.endswith(".ps1"):
+        return True
+
+    meipass = getattr(sys, "_MEIPASS", None)
+    if not meipass:
+        return False
+    try:
+        target_norm = os.path.normcase(os.path.abspath(str(path)))
+        mei_norm = os.path.normcase(os.path.abspath(str(meipass)))
+    except OSError:
+        return False
+    return target_norm == mei_norm or target_norm.startswith(mei_norm + os.sep)
+
+
 def scan_directories(
     paths: list[Path],
     cancel_event: threading.Event | None = None,
@@ -202,7 +219,11 @@ def scan_directories(
                         break
                     entry_path = Path(entry.path)
                     try:
-                        if entry.is_symlink() or is_reparse_point(entry_path):
+                        if (
+                            entry.is_symlink()
+                            or is_reparse_point(entry_path)
+                            or is_protected_runtime_path(entry_path)
+                        ):
                             continue
                         if entry.is_dir(follow_symlinks=False):
                             stack.append(entry_path)
@@ -267,6 +288,41 @@ def calculate_health_score(
     return score, "Crítico", "#EF4444"
 
 
+def explain_health_score(
+    reclaimable_bytes: int,
+    disk_percent: float,
+    ram_percent: float,
+    pending_reboot: bool,
+) -> list[str]:
+    """Return human-readable PT-BR factor breakdown matching calculate_health_score."""
+    factors: list[str] = []
+    reclaimable_mb = reclaimable_bytes / (1024 * 1024)
+    if reclaimable_mb > 4096:
+        factors.append(f"Temporários ({format_bytes(reclaimable_bytes)}): -28")
+    elif reclaimable_mb > 1536:
+        factors.append(f"Temporários ({format_bytes(reclaimable_bytes)}): -20")
+    elif reclaimable_mb > 512:
+        factors.append(f"Temporários ({format_bytes(reclaimable_bytes)}): -12")
+    elif reclaimable_mb > 100:
+        factors.append(f"Temporários ({format_bytes(reclaimable_bytes)}): -6")
+
+    if disk_percent >= 92:
+        factors.append(f"Disco C: ({disk_percent:.0f}%): -25")
+    elif disk_percent >= 82:
+        factors.append(f"Disco C: ({disk_percent:.0f}%): -15")
+    elif disk_percent >= 70:
+        factors.append(f"Disco C: ({disk_percent:.0f}%): -7")
+
+    if ram_percent >= 90:
+        factors.append(f"RAM ({ram_percent:.0f}%): -15")
+    elif ram_percent >= 80:
+        factors.append(f"RAM ({ram_percent:.0f}%): -8")
+
+    if pending_reboot:
+        factors.append("Reinício pendente: -10")
+    return factors
+
+
 class SystemInspector:
     """Collects live telemetry and builds a SystemSnapshot."""
 
@@ -274,12 +330,20 @@ class SystemInspector:
     def build_snapshot(
         reclaimable_bytes: int = 0,
         reclaimable_files: int = 0,
+        in_use_bytes: int = 0,
+        in_use_files: int = 0,
     ) -> SystemSnapshot:
         admin = is_admin()
         disk_used, disk_total, disk_pct = get_disk_info()
         ram_used, ram_total, ram_pct = get_ram_info()
         reboot = has_pending_reboot()
         score, label, color = calculate_health_score(
+            reclaimable_bytes=reclaimable_bytes,
+            disk_percent=disk_pct,
+            ram_percent=ram_pct,
+            pending_reboot=reboot,
+        )
+        factors = explain_health_score(
             reclaimable_bytes=reclaimable_bytes,
             disk_percent=disk_pct,
             ram_percent=ram_pct,
@@ -299,5 +363,8 @@ class SystemInspector:
             health_color=color,
             total_reclaimable_bytes=reclaimable_bytes,
             total_reclaimable_files=reclaimable_files,
+            in_use_bytes=in_use_bytes,
+            in_use_files=in_use_files,
+            health_factors=factors,
             scanned_at=datetime.now().strftime("%d/%m/%Y %H:%M"),
         )

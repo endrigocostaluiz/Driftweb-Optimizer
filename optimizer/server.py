@@ -193,6 +193,11 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"skipped": skipped})
             return
 
+        if path == "/api/update/check":
+            started = ctrl.check_updates_now(auto_apply=True, manual=True)
+            self._send_json(HTTPStatus.OK, {"started": started})
+            return
+
         if path == "/api/logs/clear":
             ctrl.clear_logs()
             self._send_json(HTTPStatus.OK, {"ok": True})
