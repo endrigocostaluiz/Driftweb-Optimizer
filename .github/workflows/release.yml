@@ -54,36 +54,26 @@ jobs:
           $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  Driftweb Optimizer.exe" | Out-File -FilePath "dist\SHA256SUMS.txt" -Encoding utf8
 
-      - name: Generate release notes
-        shell: pwsh
-        run: |
-          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "${{ inputs.tag }}" }
-          if (-not $tag) { $tag = "v2.4.0" }
-
-          $notes = @(
-            "## Driftweb Optimizer $tag",
-            "",
-            'Aplicativo desktop para **limpeza, análise e otimização do Windows 10/11**, com zero dependências externas em execução, interface moderna Midnight Slate Liquid Glass, 16 módulos individuais com chaves *Liga/Desliga* e limpeza segura do Registro com backup `.reg` automático.',
-            "",
-            "### Download direto",
-            '- **`Driftweb Optimizer.exe`** — executável standalone (não requer Python instalado; solicita elevação UAC de Administrador automaticamente ao abrir).',
-            '- **`SHA256SUMS.txt`** — hash SHA-256 para verificação de integridade do executável.',
-            "",
-            "### Principais destaques",
-            '- Análise em tempo real com progresso `%` contínuo e score de saúde `0–100`',
-            "- 16 módulos em **Limpeza (7)**, **Rede (4)** e **Sistema e Disco (5)** com explicação **\"O que melhora\"**",
-            '- Limpeza segura do Registro (`HKCU`) com backup `.reg` obrigatório antes de remover entradas órfãs',
-            "- Perfis Rápidos (*Limpeza Rápida*, *Rede*, *Completa*, *Desmarcar*) e console ao vivo opcional"
-          ) -join "`n"
-          $notes | Out-File -FilePath "dist\release-notes.md" -Encoding utf8
-
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: "Driftweb Optimizer ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
-          body_path: dist/release-notes.md
           files: |
             dist/Driftweb Optimizer.exe
             dist/SHA256SUMS.txt
           token: ${{ github.token }}
+          body: |
+            ## Driftweb Optimizer
+
+            Aplicativo desktop para **limpeza, análise e otimização do Windows 10/11**, com zero dependências externas em execução, interface moderna Midnight Slate Liquid Glass, 16 módulos individuais com chaves *Liga/Desliga* e limpeza segura do Registro com backup `.reg` automático.
+
+            ### Download direto
+            - **`Driftweb Optimizer.exe`** — executável standalone (não requer Python instalado; solicita elevação UAC de Administrador automaticamente ao abrir).
+            - **`SHA256SUMS.txt`** — hash SHA-256 para verificação de integridade do executável.
+
+            ### Principais destaques
+            - Análise em tempo real com progresso `%` contínuo e score de saúde `0–100`
+            - 16 módulos em **Limpeza (7)**, **Rede (4)** e **Sistema e Disco (5)** com explicação **"O que melhora"**
+            - Limpeza segura do Registro (`HKCU`) com backup `.reg` obrigatório antes de remover entradas órfãs
+            - Perfis Rápidos (*Limpeza Rápida*, *Rede*, *Completa*, *Desmarcar*) e console ao vivo opcional
