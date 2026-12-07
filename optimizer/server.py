@@ -210,6 +210,11 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"started": started})
             return
 
+        if path == "/api/update/install":
+            res = ctrl.install_pending_update()
+            self._send_json(HTTPStatus.OK, res)
+            return
+
         if path == "/api/power":
             body = self._read_json_body()
             mode = str(body.get("mode", ""))

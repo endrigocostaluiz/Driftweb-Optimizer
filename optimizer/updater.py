@@ -29,6 +29,9 @@ class ReleaseInfo:
     asset_size: int
     sha256_url: str | None = None
     notes: str = ""
+    installer_asset_name: str = ""
+    installer_download_url: str = ""
+    installer_asset_size: int = 0
 
 
 def parse_version(raw: str) -> tuple[int, ...]:
@@ -53,8 +56,37 @@ def is_newer_version(remote: str, current: str) -> bool:
     return r_pad > c_pad
 
 
+def _is_installer_asset_name(name: str) -> bool:
+    lower = name.lower()
+    return lower.endswith(".exe") and ("setup" in lower or "installer" in lower)
+
+
+def select_installer_asset(assets: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Pick the Windows native setup/installer executable asset from GitHub assets."""
+    candidates: list[dict[str, Any]] = []
+    for item in assets:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
+        url = str(item.get("browser_download_url") or "")
+        if not name or not url:
+            continue
+        if _is_installer_asset_name(name):
+            candidates.append(item)
+
+    if not candidates:
+        return None
+
+    for item in candidates:
+        lower = str(item.get("name") or "").lower()
+        if "driftweb" in lower or "optimizer" in lower:
+            return item
+
+    return candidates[0]
+
+
 def select_release_assets(assets: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, str | None]:
-    """Pick the Windows executable asset and optional SHA256SUMS URL from GitHub assets."""
+    """Pick the standalone Windows executable asset and optional SHA256SUMS URL from GitHub assets."""
     exe_candidates: list[dict[str, Any]] = []
     sha256_url: str | None = None
 
@@ -74,12 +106,17 @@ def select_release_assets(assets: list[dict[str, Any]]) -> tuple[dict[str, Any] 
     if not exe_candidates:
         return None, sha256_url
 
-    for item in exe_candidates:
+    standalone_candidates = [
+        item for item in exe_candidates if not _is_installer_asset_name(str(item.get("name") or ""))
+    ]
+    pool = standalone_candidates or exe_candidates
+
+    for item in pool:
         lower = str(item.get("name") or "").lower()
         if "driftweb" in lower or "optimizer" in lower:
             return item, sha256_url
 
-    return exe_candidates[0], sha256_url
+    return pool[0], sha256_url
 
 
 def _normalize_asset_key(name: str) -> str:
@@ -161,13 +198,27 @@ def check_for_update(
         return None
 
     exe_asset, sha_url = select_release_assets(assets)
-    if not exe_asset:
+    installer_asset = select_installer_asset(assets)
+    if not exe_asset and not installer_asset:
         return None
 
-    download_url = str(exe_asset.get("browser_download_url") or "").strip()
-    asset_name = str(exe_asset.get("name") or "").strip()
+    primary_asset = exe_asset or installer_asset
+    assert primary_asset is not None
+    download_url = str(primary_asset.get("browser_download_url") or "").strip()
+    asset_name = str(primary_asset.get("name") or "").strip()
     if not download_url.startswith("https://") or not asset_name:
         return None
+
+    installer_asset_name = ""
+    installer_download_url = ""
+    installer_asset_size = 0
+    if installer_asset:
+        inst_url = str(installer_asset.get("browser_download_url") or "").strip()
+        inst_name = str(installer_asset.get("name") or "").strip()
+        if inst_url.startswith("https://") and inst_name:
+            installer_asset_name = inst_name
+            installer_download_url = inst_url
+            installer_asset_size = int(installer_asset.get("size") or 0)
 
     if sha_url and not sha_url.startswith("https://"):
         sha_url = None
@@ -178,9 +229,12 @@ def check_for_update(
         html_url=html_url,
         asset_name=asset_name,
         download_url=download_url,
-        asset_size=int(exe_asset.get("size") or 0),
+        asset_size=int(primary_asset.get("size") or 0),
         sha256_url=sha_url,
         notes=str(data.get("body") or ""),
+        installer_asset_name=installer_asset_name,
+        installer_download_url=installer_download_url,
+        installer_asset_size=installer_asset_size,
     )
 
 
@@ -256,11 +310,66 @@ def download_update(
         raise
 
 
+def is_installed_app() -> bool:
+    """True when running from a native Windows installation (unins*.exe next to executable)."""
+    if not (bool(getattr(sys, "frozen", False)) and sys.platform == "win32"):
+        return False
+    try:
+        return any(Path(sys.executable).resolve().parent.glob("unins*.exe"))
+    except OSError:
+        return False
+
+
 def can_self_update() -> bool:
     """True only when running as a --onefile compiled Windows .exe (not --onedir portable)."""
     if not (bool(getattr(sys, "frozen", False)) and sys.platform == "win32"):
         return False
     return not (Path(sys.executable).resolve().parent / "_internal").is_dir()
+
+
+def download_installer_update(
+    release: ReleaseInfo,
+    dest_path: Path,
+    on_progress: Callable[[int, int], None] | None = None,
+    timeout: float = 90.0,
+) -> Path:
+    """Download native installer setup executable with MZ header and SHA-256 verification."""
+    if (
+        not release.installer_download_url.startswith(("https://", "http://127.0.0.1:"))
+        or not release.installer_asset_name
+    ):
+        raise ValueError("Instalador nativo indisponível nesta versão.")
+
+    inst_release = ReleaseInfo(
+        version=release.version,
+        tag_name=release.tag_name,
+        html_url=release.html_url,
+        asset_name=release.installer_asset_name,
+        download_url=release.installer_download_url,
+        asset_size=release.installer_asset_size,
+        sha256_url=release.sha256_url,
+        notes=release.notes,
+    )
+    return download_update(inst_release, dest_path, on_progress=on_progress, timeout=timeout)
+
+
+def launch_installer_update(installer_exe: Path, silent: bool = True) -> None:
+    """Launch Inno Setup installer cleanly without PowerShell wrappers."""
+    args = [str(installer_exe)]
+    if silent:
+        args.extend(["/SP-", "/SILENT", "/CLOSEAPPLICATIONS", "/NORESTART"])
+    else:
+        args.append("/CLOSEAPPLICATIONS")
+
+    flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen(
+        args,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=strip_pyinstaller_env(),
+        creationflags=flags,
+    )
 
 
 def _ps_quote(value: Path | str) -> str:

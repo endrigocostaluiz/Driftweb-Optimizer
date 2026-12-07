@@ -7,16 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag da release (ex: v2.6.3)"
+        description: "Tag da release (ex: v2.7.0)"
         required: false
-        default: "v2.6.3"
+        default: "v2.7.0"
 
 permissions:
   contents: write
 
 jobs:
   release:
-    name: Build Driftweb Optimizer (Portable ZIP + Standalone EXE)
+    name: Build Driftweb Optimizer (Setup EXE + Portable ZIP + Standalone EXE)
     runs-on: windows-latest
 
     steps:
@@ -62,10 +62,33 @@ jobs:
             "Driftweb Optimizer.pyw"
           Compress-Archive -Path "dist_portable\Driftweb Optimizer" -DestinationPath "dist\Driftweb-Optimizer-Portable.zip" -CompressionLevel Optimal -Force
 
+      - name: Build Windows Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $isccCandidates = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            throw "ISCC.exe nao encontrado apos instalacao do Inno Setup."
+          }
+          $tagVal = "${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
+          $ver = $tagVal.TrimStart("v", "V")
+          & $iscc "/DMyAppVersion=$ver" "scripts\installer.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup falhou com codigo $LASTEXITCODE"
+          }
+
       - name: Generate SHA-256 checksums
         shell: pwsh
         run: |
           $items = @(
+            (Get-Item "dist\Driftweb-Optimizer-Setup.exe"),
             (Get-Item "dist\Driftweb-Optimizer-Portable.zip"),
             (Get-Item "dist\Driftweb Optimizer.exe")
           )
@@ -81,6 +104,7 @@ jobs:
           name: "Driftweb Optimizer ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           files: |
+            dist/Driftweb-Optimizer-Setup.exe
             dist/Driftweb-Optimizer-Portable.zip
             dist/Driftweb Optimizer.exe
             dist/SHA256SUMS.txt
@@ -90,10 +114,11 @@ jobs:
 
             Aplicativo desktop para **limpeza, análise e otimização do Windows 10/11**, com zero dependências externas em execução, interface moderna Midnight Slate Liquid Glass, 18 módulos individuais em grid de 2 colunas e limpeza segura do Registro com backup `.reg` automático.
 
-            ### Download recomendado (Portátil .zip — menor chance de bloqueio de navegador/antivírus)
-            - **`Driftweb-Optimizer-Portable.zip`** *(Recomendado)* — pacote `--onedir` com metadados PE nativos: basta extrair a pasta e abrir `Driftweb Optimizer.exe`.
-            - **`Driftweb.Optimizer.exe`** — executável único standalone `--onefile` *(também usado pelo auto-updater)*.
-            - **`SHA256SUMS.txt`** — hashes SHA-256 para verificação de integridade de ambos os pacotes.
+            ### Pacotes disponíveis
+            - **`Driftweb-Optimizer-Setup.exe`** *(Recomendado — Instalador Nativo Windows)* — instala em `Program Files\Driftweb Optimizer`, cria atalhos no Menu Iniciar e Área de Trabalho, salva preferências em `%LOCALAPPDATA%\DriftwebOptimizer\config.json` e suporta **atualização nativa em 1 clique** pelo botão **Instalar Atualização**.
+            - **`Driftweb-Optimizer-Portable.zip`** *(Portátil `--onedir`)* — basta extrair a pasta e abrir `Driftweb Optimizer.exe`.
+            - **`Driftweb.Optimizer.exe`** *(Executável único `--onefile`)* — arquivo único sem instalação.
+            - **`SHA256SUMS.txt`** — hashes SHA-256 para verificação de integridade dos três pacotes.
 
             ### Principais destaques
             - **18 módulos** em grid compacto de 2 colunas (**Limpeza (9)**, **Rede (4)** e **Sistema e Disco (5)**), incluindo **Cache de Navegadores** e **Otimização de Entrega e Miniaturas**

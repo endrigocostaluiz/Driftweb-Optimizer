@@ -97,6 +97,7 @@
     updateProgressWrap: document.getElementById("updateProgressWrap"),
     updateProgressFill: document.getElementById("updateProgressFill"),
     updateProgressPct: document.getElementById("updateProgressPct"),
+    updateInstallBtn: document.getElementById("updateInstallBtn"),
     updateLinkBtn: document.getElementById("updateLinkBtn"),
     modulesList: document.getElementById("modulesList"),
     globalProgress: document.getElementById("globalProgress"),
@@ -303,6 +304,12 @@
       const pct = Math.max(0, Math.min(100, Number(state.update.progress) || 0));
       el.updateProgressFill.style.width = `${pct}%`;
       el.updateProgressPct.textContent = `${Math.round(pct)}%`;
+    }
+
+    const showInstall = stage === "available" && Boolean(state.update.can_install);
+    if (el.updateInstallBtn) {
+      el.updateInstallBtn.hidden = !showInstall;
+      el.updateInstallBtn.disabled = false;
     }
 
     const showLink = stage === "available" && Boolean(state.update.url);
@@ -994,6 +1001,42 @@
         renderUpdateBanner({
           stage: "error",
           message: "Falha ao solicitar verificação de atualização.",
+          progress: 0,
+          manual: true,
+        });
+      });
+    });
+  }
+  if (el.updateInstallBtn) {
+    el.updateInstallBtn.addEventListener("click", () => {
+      el.updateInstallBtn.disabled = true;
+      renderUpdateBanner({
+        stage: "downloading",
+        version: state.update?.version || "",
+        progress: 0,
+        message: "Preparando download do instalador...",
+        url: state.update?.url || "",
+        manual: true,
+        can_install: true,
+      });
+      api("/api/update/install", "POST").then((res) => {
+        if (!res || !res.started) {
+          renderUpdateBanner({
+            stage: "available",
+            version: state.update?.version || "",
+            progress: 0,
+            message: res && res.reason === "busy_running"
+              ? "Finalize a otimização antes de instalar a atualização."
+              : "Não foi possível iniciar o instalador automático; abra a Release.",
+            url: state.update?.url || "",
+            manual: true,
+            can_install: true,
+          });
+        }
+      }).catch(() => {
+        renderUpdateBanner({
+          stage: "error",
+          message: "Falha ao iniciar instalação da atualização.",
           progress: 0,
           manual: true,
         });

@@ -28,12 +28,26 @@ def _fallback_config_path() -> Path:
     return Path(local_app) / "DriftwebOptimizer" / "config.json"
 
 
+def _is_installed_dir(base_dir: Path) -> bool:
+    try:
+        return any(base_dir.glob("unins*.exe"))
+    except OSError:
+        return False
+
+
 class ConfigStore:
     """Loads and saves user preferences in config.json without crashing on corruption."""
 
     def __init__(self, config_path: Path | None = None) -> None:
         self._explicit_path = config_path is not None
-        self.path = config_path or (_default_base_dir() / "config.json")
+        if config_path is not None:
+            self.path = config_path
+        else:
+            base_dir = _default_base_dir()
+            if getattr(sys, "frozen", False) and _is_installed_dir(base_dir):
+                self.path = _fallback_config_path()
+            else:
+                self.path = base_dir / "config.json"
 
     def _write_atomic(self, target: Path, payload: dict[str, object]) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)

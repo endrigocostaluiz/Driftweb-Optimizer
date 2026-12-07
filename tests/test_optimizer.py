@@ -57,11 +57,15 @@ from optimizer.updater import (
     build_updater_ps1,
     can_self_update,
     check_for_update,
+    download_installer_update,
     download_update,
+    is_installed_app,
     is_newer_version,
+    launch_installer_update,
     launch_replace_and_restart,
     parse_expected_sha256,
     parse_version,
+    select_installer_asset,
     select_release_assets,
 )
 
@@ -1188,6 +1192,183 @@ class TestSidebarLayoutCss(unittest.TestCase):
             css,
             r"\.gauge-card\s*\{[^}]*flex:\s*0\s+0\s+184px;[^}]*height:\s*184px;[^}]*min-height:\s*184px;",
         )
+
+
+class TestNativeInstallerSupport(unittest.TestCase):
+    def test_config_store_uses_localappdata_when_installed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app_dir = root / "ProgramFiles"
+            local_app = root / "LocalApp"
+            app_dir.mkdir()
+            fake_exe = app_dir / "Driftweb Optimizer.exe"
+            fake_exe.write_bytes(b"MZ")
+            (app_dir / "unins000.exe").write_bytes(b"MZ")
+
+            with patch.object(sys, "frozen", True, create=True), patch.object(
+                sys, "executable", str(fake_exe)
+            ), patch.dict(os.environ, {"LOCALAPPDATA": str(local_app)}):
+                store = ConfigStore()
+                self.assertEqual(
+                    store.path,
+                    local_app / "DriftwebOptimizer" / "config.json",
+                )
+
+    def test_is_installed_app_detects_unins_exe(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = root / "Driftweb Optimizer.exe"
+            exe.write_bytes(b"MZ")
+            with patch.object(sys, "frozen", True, create=True), patch.object(
+                sys, "executable", str(exe)
+            ):
+                self.assertFalse(is_installed_app())
+                (root / "unins000.exe").write_bytes(b"MZ")
+                self.assertTrue(is_installed_app())
+
+    def test_select_assets_distinguishes_setup_from_standalone_and_sha256(self) -> None:
+        assets = [
+            {
+                "name": "Driftweb-Optimizer-Setup.exe",
+                "browser_download_url": "https://example.com/Driftweb-Optimizer-Setup.exe",
+                "size": 12000,
+            },
+            {
+                "name": "Driftweb-Optimizer-Portable.zip",
+                "browser_download_url": "https://example.com/Driftweb-Optimizer-Portable.zip",
+                "size": 9500,
+            },
+            {
+                "name": "Driftweb.Optimizer.exe",
+                "browser_download_url": "https://example.com/Driftweb.Optimizer.exe",
+                "size": 9300,
+            },
+            {
+                "name": "SHA256SUMS.txt",
+                "browser_download_url": "https://example.com/SHA256SUMS.txt",
+                "size": 256,
+            },
+        ]
+        exe_asset, sha_url = select_release_assets(assets)
+        inst_asset = select_installer_asset(assets)
+        self.assertIsNotNone(exe_asset)
+        self.assertIsNotNone(inst_asset)
+        assert exe_asset is not None and inst_asset is not None
+        self.assertEqual(exe_asset["name"], "Driftweb.Optimizer.exe")
+        self.assertEqual(inst_asset["name"], "Driftweb-Optimizer-Setup.exe")
+        self.assertEqual(sha_url, "https://example.com/SHA256SUMS.txt")
+
+        setup_hash = "1" * 64
+        standalone_hash = "2" * 64
+        sums = (
+            f"{setup_hash}  Driftweb-Optimizer-Setup.exe\n"
+            f"{standalone_hash}  Driftweb Optimizer.exe\n"
+        )
+        self.assertEqual(parse_expected_sha256(sums, "Driftweb-Optimizer-Setup.exe"), setup_hash)
+        self.assertEqual(parse_expected_sha256(sums, "Driftweb.Optimizer.exe"), standalone_hash)
+
+    def test_download_and_launch_installer_update(self) -> None:
+        payload = b"MZ" + b"\x00" * 2046
+        digest = hashlib.sha256(payload).hexdigest()
+        sums = f"{digest}  Driftweb-Optimizer-Setup.exe\n".encode("utf-8")
+
+        class _Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_GET(self) -> None:
+                if self.path == "/setup.exe":
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                elif self.path == "/SHA256SUMS.txt":
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(sums)))
+                    self.end_headers()
+                    self.wfile.write(sums)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        srv = HTTPServer(("127.0.0.1", 0), _Handler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / "Driftweb-Optimizer-Setup-2.7.0.exe"
+                rel = ReleaseInfo(
+                    version="2.7.0",
+                    tag_name="v2.7.0",
+                    html_url="https://example.com/rel",
+                    asset_name="Driftweb.Optimizer.exe",
+                    download_url=f"http://127.0.0.1:{port}/other.exe",
+                    asset_size=len(payload),
+                    sha256_url=f"http://127.0.0.1:{port}/SHA256SUMS.txt",
+                    installer_asset_name="Driftweb-Optimizer-Setup.exe",
+                    installer_download_url=f"http://127.0.0.1:{port}/setup.exe",
+                    installer_asset_size=len(payload),
+                )
+                download_installer_update(rel, dest)
+                self.assertTrue(dest.exists())
+                self.assertEqual(dest.read_bytes(), payload)
+
+                captured: dict[str, object] = {}
+
+                def _fake_popen(cmd, **kwargs):
+                    captured["cmd"] = cmd
+                    captured["env"] = kwargs.get("env")
+                    return None
+
+                with patch.dict(
+                    os.environ,
+                    {"PATH": "C:\\Windows\\System32", "_PYI_PARENT_PROCESS_LEVEL": "1", "_MEIPASS2": "X"},
+                    clear=True,
+                ), patch("optimizer.updater.subprocess.Popen", side_effect=_fake_popen):
+                    launch_installer_update(dest, silent=True)
+
+                cmd = captured["cmd"]
+                assert isinstance(cmd, list)
+                self.assertEqual(cmd[0], str(dest))
+                for flag in ("/SP-", "/SILENT", "/CLOSEAPPLICATIONS", "/NORESTART"):
+                    self.assertIn(flag, cmd)
+                self.assertFalse(any("powershell" in str(part).lower() for part in cmd))
+                env_passed = captured["env"]
+                assert isinstance(env_passed, dict)
+                self.assertNotIn("_PYI_PARENT_PROCESS_LEVEL", env_passed)
+                self.assertNotIn("_MEIPASS2", env_passed)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_http_update_install_route_and_iss_script(self) -> None:
+        iss_path = Path(__file__).resolve().parent.parent / "scripts" / "installer.iss"
+        self.assertTrue(iss_path.exists())
+        iss_text = iss_path.read_text(encoding="utf-8")
+        self.assertIn("OutputBaseFilename=Driftweb-Optimizer-Setup", iss_text)
+        self.assertIn("CloseApplications=yes", iss_text)
+        self.assertIn("--skip-update", iss_text)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = OptimizerController(config_store=ConfigStore(Path(tmp) / "cfg.json"))
+            srv = OptimizerServer(controller=ctrl, auto_shutdown=False)
+            srv.start()
+            try:
+                req = Request(
+                    f"{srv.base_url}/api/update/install",
+                    data=b"{}",
+                    headers={
+                        "X-Auth-Token": srv.auth_token,
+                        "Content-Type": "application/json",
+                    },
+                    method="POST",
+                )
+                with urlopen(req) as resp:
+                    self.assertEqual(resp.status, 200)
+                    body = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(body, {"started": False, "reason": "not_installed"})
+            finally:
+                srv.stop()
 
 
 if __name__ == "__main__":

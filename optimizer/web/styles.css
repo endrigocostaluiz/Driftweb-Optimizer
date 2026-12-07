@@ -1731,6 +1731,17 @@ body {
   color: #e0f2fe;
 }
 
+.btn-mini--ok {
+  border-color: rgba(52, 211, 153, 0.48);
+  background: rgba(16, 185, 129, 0.2);
+  color: var(--emerald-bright);
+}
+
+.btn-mini--ok:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.34);
+  color: #ecfdf5;
+}
+
 .console-output {
   height: 145px;
   overflow-y: auto;

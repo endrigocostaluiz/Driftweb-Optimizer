@@ -13,13 +13,13 @@
 
 <br /><br />
 
-<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Portable.zip">
-  <img src="assets/download-button.svg" alt="Baixar Driftweb Optimizer (.zip) — Última Versão Portátil" width="440" />
+<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Setup.exe">
+  <img src="assets/download-button.svg" alt="Baixar Instalador Driftweb Optimizer (.exe) — Última Versão Windows 10/11" width="440" />
 </a>
 
 <br />
 
-[Baixar Portátil (.zip)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Portable.zip) · [Baixar `.exe` único](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe) · [Ver todas as Releases e SHA-256](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest) · [O que é](#-o-que-é-e-para-que-serve) · [Módulos (18)](#-módulos-disponíveis-18) · [Como funciona](#-arquitetura-e-como-funciona) · [Como usar](#-como-baixar-e-usar)
+[Baixar Instalador (.exe)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Setup.exe) · [Baixar Portátil (.zip)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Portable.zip) · [Baixar `.exe` único](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe) · [Ver todas as Releases e SHA-256](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest) · [O que é](#-o-que-é-e-para-que-serve) · [Módulos (18)](#-módulos-disponíveis-18) · [Como funciona](#-arquitetura-e-como-funciona) · [Como usar](#-como-baixar-e-usar)
 
 </div>
 
@@ -47,7 +47,7 @@ Em vez de responder `S/N` às cegas em um terminal preto, você tem um painel vi
 - **18 módulos em grid de 2 colunas** — separados por cores consistentes em **Limpeza (9)**, **Rede (4)** e **Sistema e Disco (5)**, incluindo **Cache de Navegadores** (sem apagar logins/cookies) e **Otimização de Entrega + Miniaturas**.
 - **Gerenciador de Inicialização (`StartupApproved\Run`)** — pause ou reative aplicativos do usuário no logon com um clique, 100% reversível no Gerenciador de Tarefas do Windows.
 - **Barra de progresso + barra CMD no Console + Pular etapa** — acompanha varredura de pastas grandes (`%TEMP%`), ferramentas nativas (`DISM`, `SFC`, `defrag`) e permite pular etapas lentas sem cancelar o restante.
-- **Atualização automática pelo GitHub Releases** — verifica na inicialização (e pelo botão **Atualizações**), baixa e valida `MZ` + `SHA-256`, substitui com proteção anti-lock e rollback e reabre automaticamente.
+- **Atualização nativa e verificação no GitHub Releases** — verifica na inicialização (e pelo botão **Atualizações**), valida `MZ` + `SHA-256` e, na versão instalada, aplica a atualização pelo instalador nativo em 1 clique (**Instalar Atualização**).
 - **Limpeza segura do Registro (`HKCU`)** — detecta apenas entradas órfãs reais (programas removidos em `Run`, `AppCompatFlags` e `MuiCache`) e gera backup `.reg` reversível obrigatório antes de remover qualquer item.
 - **Perfis Rápidos coloridos** — *Limpeza Rápida*, *Rede*, *Completa* e *Desmarcar*, com preferências salvas automaticamente em `config.json`.
 - **Administrador por padrão** — o `.exe` possui manifesto UAC (`--uac-admin`) e o launcher `.pyw` tenta elevação automática ao abrir (com fallback seguro para Modo Padrão caso o UAC seja recusado).
@@ -114,15 +114,15 @@ Driftweb Optimizer.pyw / .exe
 
 ## 🚀 Como baixar e usar
 
-### Opção 1 — Pacote portátil `.zip` (Recomendado, sem precisar de Python)
+### Opção 1 — Instalador Nativo Windows (Recomendado) ou Portátil
 
-<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Portable.zip">
-  <img src="assets/download-button.svg" alt="Baixar Driftweb Optimizer (.zip) — Última Versão Portátil" width="440" />
+<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Setup.exe">
+  <img src="assets/download-button.svg" alt="Baixar Instalador Driftweb Optimizer (.exe) — Última Versão Windows 10/11" width="440" />
 </a>
 
-1. Clique no botão acima para baixar **`Driftweb-Optimizer-Portable.zip`** *(ou baixe o `.exe` único / SHA-256 na página de [Releases](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest))*.
-2. Extraia a pasta **`Driftweb Optimizer`** e abra **`Driftweb Optimizer.exe`**, aceitando o prompt do UAC para executar como Administrador.
-3. No `.exe` standalone (`--onefile`), o próprio aplicativo verifica, baixa e atualiza automaticamente nas próximas versões pelo GitHub Releases; no portátil `.zip`, você recebe aviso no painel com link direto para a nova versão.
+1. Clique no botão acima para baixar **`Driftweb-Optimizer-Setup.exe`** *(ou escolha **`Driftweb-Optimizer-Portable.zip`** / **`Driftweb.Optimizer.exe`** / `SHA256SUMS.txt` em [Releases](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest))*.
+2. Execute o instalador para instalar em `Program Files\Driftweb Optimizer` com atalhos no Menu Iniciar e Área de Trabalho (ou extraia o `.zip` portátil).
+3. Na versão instalada, novas versões exibem o botão **Instalar Atualização** direto no aplicativo, baixam com validação `MZ` + `SHA-256` e atualizam pelo setup nativo do Windows; nas versões portáteis, o painel exibe o link direto da Release.
 
 ### Opção 2 — Executar direto do código-fonte (Python 3.12+)
 ```powershell

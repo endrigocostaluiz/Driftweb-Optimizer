@@ -9,6 +9,7 @@ from pathlib import Path
 import queue
 import re
 import sys
+import tempfile
 import threading
 import time
 from typing import Any, Callable
@@ -31,9 +32,13 @@ from .system_info import (
 )
 from .tasks import TaskRegistry, TaskRunner
 from .updater import (
+    ReleaseInfo,
     can_self_update,
     check_for_update,
+    download_installer_update,
     download_update,
+    is_installed_app,
+    launch_installer_update,
     launch_replace_and_restart,
 )
 
@@ -111,6 +116,7 @@ class OptimizerController:
         self._on_restart_requested = on_restart_requested
         self._update_check_started = False
         self._update_in_progress = False
+        self._pending_release: ReleaseInfo | None = None
         self._update_state: dict[str, Any] = {
             "stage": "idle",
             "version": "",
@@ -118,6 +124,7 @@ class OptimizerController:
             "message": "",
             "url": "",
             "manual": False,
+            "can_install": False,
         }
         self._busy_mode: str = "idle"  # "idle" | "scanning" | "running"
         self._has_session_scan: bool = False
@@ -232,6 +239,7 @@ class OptimizerController:
                 "app_name": APP_NAME,
                 "app_version": APP_VERSION,
                 "is_admin": self.is_admin,
+                "install_mode": self._get_install_mode(),
                 "busy_mode": self._busy_mode,
                 "has_session_scan": self._has_session_scan,
                 "progress": round(self._progress, 1),
@@ -917,6 +925,15 @@ class OptimizerController:
         return {"processes": get_top_ram_processes(limit=limit)}
 
     # ------------------------------------------------------------------ Auto Update
+    def _get_install_mode(self) -> str:
+        if is_installed_app():
+            return "installed"
+        if bool(getattr(sys, "frozen", False)) and sys.platform == "win32":
+            if (Path(sys.executable).resolve().parent / "_internal").is_dir():
+                return "portable_dir"
+            return "standalone_exe"
+        return "source"
+
     def _set_update_state(
         self,
         stage: str,
@@ -925,6 +942,7 @@ class OptimizerController:
         message: str = "",
         url: str = "",
         manual: bool = False,
+        can_install: bool = False,
         broadcast: bool = True,
     ) -> None:
         payload = {
@@ -934,6 +952,7 @@ class OptimizerController:
             "message": message,
             "url": url,
             "manual": manual,
+            "can_install": bool(can_install),
         }
         with self._lock:
             self._update_state = dict(payload)
@@ -987,10 +1006,15 @@ class OptimizerController:
                 )
                 return
 
+            with self._lock:
+                self._pending_release = release
+
             self._append_log(
                 f"Nova versão v{release.version} detectada no GitHub Releases.",
                 level="accent",
             )
+
+            can_install_now = is_installed_app() and bool(release.installer_download_url)
 
             if not (auto_apply and can_self_update()):
                 self._set_update_state(
@@ -1000,6 +1024,7 @@ class OptimizerController:
                     message=f"Nova versão v{release.version} disponível no GitHub!",
                     url=release.html_url,
                     manual=manual,
+                    can_install=can_install_now,
                 )
                 return
 
@@ -1013,6 +1038,7 @@ class OptimizerController:
                     message=f"Nova versão v{release.version} disponível (finalize a otimização para atualizar).",
                     url=release.html_url,
                     manual=manual,
+                    can_install=can_install_now,
                 )
                 return
 
@@ -1092,6 +1118,140 @@ class OptimizerController:
                 manual=manual,
             )
             time.sleep(1.0)
+            if self._on_restart_requested:
+                self._on_restart_requested()
+        finally:
+            with self._lock:
+                self._update_in_progress = False
+
+    def install_pending_update(self) -> dict[str, Any]:
+        if not is_installed_app():
+            return {"started": False, "reason": "not_installed"}
+        with self._lock:
+            if self._busy_mode == "running":
+                return {"started": False, "reason": "busy_running"}
+            if self._update_in_progress:
+                return {"started": False, "reason": "already_updating"}
+            release = self._pending_release
+            self._update_in_progress = True
+        threading.Thread(
+            target=self._install_update_worker,
+            args=(release,),
+            daemon=True,
+        ).start()
+        return {"started": True}
+
+    def _install_update_worker(self, release: ReleaseInfo | None) -> None:
+        try:
+            if release is None or not release.installer_download_url:
+                try:
+                    release = check_for_update(raise_on_error=True)
+                except Exception:
+                    self._set_update_state(
+                        stage="error",
+                        message="Não foi possível obter o instalador da atualização.",
+                        manual=True,
+                    )
+                    return
+                if release is None or not release.installer_download_url:
+                    self._set_update_state(
+                        stage="up_to_date" if release is None else "available",
+                        version=APP_VERSION if release is None else release.version,
+                        message=(
+                            f"Você já está na versão mais recente (v{APP_VERSION})."
+                            if release is None
+                            else f"Nova versão v{release.version} disponível para download manual."
+                        ),
+                        url="" if release is None else release.html_url,
+                        manual=True,
+                        can_install=False,
+                    )
+                    return
+                with self._lock:
+                    self._pending_release = release
+
+            with self._lock:
+                mode = self._busy_mode
+            if mode == "scanning":
+                self.cancel()
+                deadline = time.monotonic() + 3.0
+                while time.monotonic() < deadline:
+                    with self._lock:
+                        if self._busy_mode == "idle":
+                            break
+                    time.sleep(0.1)
+
+            dest = Path(tempfile.gettempdir()) / f"Driftweb-Optimizer-Setup-{release.version}.exe"
+            last_pct = -1
+
+            self._set_update_state(
+                stage="downloading",
+                version=release.version,
+                progress=0,
+                message=f"Baixando instalador v{release.version}...",
+                url=release.html_url,
+                manual=True,
+                can_install=True,
+            )
+
+            def _on_dl_progress(downloaded: int, total: int) -> None:
+                nonlocal last_pct
+                if total <= 0:
+                    return
+                pct = max(0, min(100, int((downloaded * 100) / total)))
+                if pct == last_pct or (pct - last_pct < 3 and pct < 100):
+                    return
+                last_pct = pct
+                self._set_update_state(
+                    stage="downloading",
+                    version=release.version,
+                    progress=pct,
+                    message=f"Baixando instalador v{release.version}... {pct}%",
+                    url=release.html_url,
+                    manual=True,
+                    can_install=True,
+                )
+
+            try:
+                download_installer_update(
+                    release,
+                    dest,
+                    on_progress=_on_dl_progress,
+                    timeout=90.0,
+                )
+                self._set_update_state(
+                    stage="downloading",
+                    version=release.version,
+                    progress=100,
+                    message="Instalador validado (100%). Iniciando instalação...",
+                    url=release.html_url,
+                    manual=True,
+                    can_install=True,
+                )
+                launch_installer_update(dest, silent=True)
+            except Exception as exc:
+                self._append_log(f"Falha ao baixar/iniciar instalador: {exc}", level="warning")
+                self._set_update_state(
+                    stage="available",
+                    version=release.version,
+                    progress=0,
+                    message=f"Falha na atualização automática; baixe a v{release.version} manualmente.",
+                    url=release.html_url,
+                    manual=True,
+                    can_install=True,
+                )
+                return
+
+            self._set_update_state(
+                stage="restarting",
+                version=release.version,
+                progress=100,
+                message=f"Instalador v{release.version} iniciado! Reiniciando aplicativo...",
+                url=release.html_url,
+                manual=True,
+                can_install=False,
+            )
+            time.sleep(0.8)
             if self._on_restart_requested:
                 self._on_restart_requested()
         finally:
