@@ -38,7 +38,9 @@ from optimizer.system_info import (
     get_top_ram_processes,
     is_protected_runtime_path,
     query_recycle_bin,
+    relaunch_as_admin,
     scan_directories,
+    strip_pyinstaller_env,
 )
 from optimizer.tasks import (
     TaskRegistry,
@@ -57,6 +59,7 @@ from optimizer.updater import (
     check_for_update,
     download_update,
     is_newer_version,
+    launch_replace_and_restart,
     parse_expected_sha256,
     parse_version,
     select_release_assets,
@@ -605,6 +608,7 @@ class TestControllerAndServer(unittest.TestCase):
             on_proc_started=None,
             skip_event=None,
             timeout_seconds=None,
+            idle_timeout_seconds=None,
         ):
             captured_cmds.append(list(cmd))
             if skip_event is not None:
@@ -1023,6 +1027,156 @@ class TestV26PerformanceFeatures(unittest.TestCase):
                         self.assertIn(key, body)
             finally:
                 srv.stop()
+
+
+class TestV262PendingRebootResilience(unittest.TestCase):
+    def test_run_command_streaming_idle_timeout(self) -> None:
+        logs: list[str] = []
+        started = time.monotonic()
+        rc = run_command_streaming(
+            [sys.executable, "-c", "import time; time.sleep(5)"],
+            on_log=logs.append,
+            idle_timeout_seconds=0.35,
+        )
+        elapsed = time.monotonic() - started
+        self.assertEqual(rc, -125)
+        self.assertLess(elapsed, 3.0)
+        self.assertTrue(any("sem resposta" in ln.lower() for ln in logs))
+
+    def test_servicing_task_skips_cleanly_on_pending_reboot_and_continues(self) -> None:
+        runner = TaskRunner()
+        tasks_map = {t.id: t for t in TaskRegistry.get_tasks()}
+        selected = [tasks_map["dism_restore"], tasks_map["flush_dns"]]
+        logs: list[str] = []
+        finished: list[list[TaskResult]] = []
+
+        def fake_stream(cmd: list[str], **kwargs) -> int:
+            on_log = kwargs.get("on_log")
+            if cmd[0] == "DISM":
+                if on_log:
+                    on_log("Reparo de sistema pendente; reinicialização para ser concluído.")
+                return 3010
+            if on_log:
+                on_log("Cache de DNS liberado.")
+            return 0
+
+        with patch("optimizer.tasks.has_pending_reboot", return_value=True), patch(
+            "optimizer.tasks.shutil.which", return_value="C:\\Windows\\System32\\cmd.exe"
+        ), patch("optimizer.tasks.run_command_streaming", side_effect=fake_stream):
+            runner.run_selected(
+                selected,
+                admin_mode=True,
+                cancel_event=threading.Event(),
+                on_task_start=lambda *_args: None,
+                on_task_done=lambda *_args: None,
+                on_log=logs.append,
+                on_all_done=finished.append,
+            )
+
+        self.assertEqual(len(finished), 1)
+        results = finished[0]
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0].task_id, "dism_restore")
+        self.assertEqual(results[0].status, TaskStatus.SKIPPED)
+        self.assertTrue(results[0].requires_reboot)
+        self.assertEqual(results[1].task_id, "flush_dns")
+        self.assertEqual(results[1].status, TaskStatus.DONE)
+
+
+class TestPyInstallerEnvSanitization(unittest.TestCase):
+    def test_strip_pyinstaller_env_removes_pyi_and_meipass2(self) -> None:
+        raw = {
+            "PATH": "C:\\Windows\\System32",
+            "TEMP": "C:\\Temp",
+            "_PYI_PARENT_PROCESS_LEVEL": "1",
+            "_PYI_APPLICATION_HOME_DIR": "C:\\Temp\\_MEI123",
+            "_PYI_ARCHIVE_FILE": "C:\\Driftweb Optimizer.exe",
+            "_PYI_SPLASH_IPC": "1234",
+            "_PYI_CUSTOM": "abc",
+            "_MEIPASS2": "C:\\Temp\\_MEI123",
+        }
+        cleaned = strip_pyinstaller_env(raw)
+        self.assertEqual(cleaned, {"PATH": "C:\\Windows\\System32", "TEMP": "C:\\Temp"})
+
+    def test_build_updater_ps1_clears_pyi_env_before_relaunch(self) -> None:
+        script = build_updater_ps1(
+            current_exe=Path("C:\\App\\Driftweb Optimizer.exe"),
+            new_exe=Path("C:\\Temp\\Driftweb Optimizer.new.exe"),
+            current_pid=4242,
+        )
+        clear_idx = script.find("Env:_PYI_*")
+        meipass_idx = script.find("Env:_MEIPASS2")
+        launch_idx = script.find("Start-Process -FilePath $targetExe")
+        self.assertGreater(clear_idx, -1)
+        self.assertGreater(meipass_idx, clear_idx)
+        self.assertGreater(launch_idx, meipass_idx)
+
+    def test_launch_replace_and_restart_passes_sanitized_env(self) -> None:
+        captured: dict[str, object] = {}
+
+        def _fake_popen(*args, **kwargs):
+            captured["env"] = kwargs.get("env")
+            return None
+
+        fake_env = {
+            "PATH": os.environ.get("PATH", ""),
+            "_PYI_PARENT_PROCESS_LEVEL": "1",
+            "_PYI_APPLICATION_HOME_DIR": "C:\\Temp\\_MEI123",
+        }
+        ps_path: Path | None = None
+        try:
+            with patch.dict(os.environ, fake_env, clear=True), patch(
+                "optimizer.updater.subprocess.Popen", side_effect=_fake_popen
+            ):
+                ps_path = launch_replace_and_restart(
+                    current_exe=Path("C:\\App\\Driftweb Optimizer.exe"),
+                    new_exe=Path("C:\\Temp\\Driftweb Optimizer.new.exe"),
+                    current_pid=987654,
+                )
+            env_passed = captured.get("env")
+            self.assertIsInstance(env_passed, dict)
+            assert isinstance(env_passed, dict)
+            self.assertFalse(any(k.startswith("_PYI_") for k in env_passed))
+            self.assertNotIn("_MEIPASS2", env_passed)
+        finally:
+            if ps_path and ps_path.exists():
+                ps_path.unlink(missing_ok=True)
+
+    def test_relaunch_as_admin_hides_pyi_env_during_shellexecute(self) -> None:
+        seen_during_call: dict[str, str] = {}
+
+        def _fake_shellexecute(*_args):
+            seen_during_call.update(os.environ)
+            return 42
+
+        fake_env = {
+            "PATH": os.environ.get("PATH", ""),
+            "_PYI_PARENT_PROCESS_LEVEL": "1",
+            "_MEIPASS2": "C:\\Temp\\_MEI999",
+        }
+        with patch.dict(os.environ, fake_env, clear=True), patch(
+            "ctypes.windll.shell32.ShellExecuteW", side_effect=_fake_shellexecute
+        ):
+            ok = relaunch_as_admin(Path("C:\\App\\Driftweb Optimizer.pyw"), extra_args="--no-elevate")
+            self.assertTrue(ok)
+            self.assertEqual(os.environ.get("_PYI_PARENT_PROCESS_LEVEL"), "1")
+            self.assertEqual(os.environ.get("_MEIPASS2"), "C:\\Temp\\_MEI999")
+        self.assertNotIn("_PYI_PARENT_PROCESS_LEVEL", seen_during_call)
+        self.assertNotIn("_MEIPASS2", seen_during_call)
+
+
+class TestSidebarLayoutCss(unittest.TestCase):
+    def test_sidebar_scroll_and_fixed_gauge_card(self) -> None:
+        css = (Path(__file__).resolve().parent.parent / "optimizer" / "web" / "styles.css").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(".sidebar > *", css)
+        self.assertRegex(css, r"\.sidebar\s*\{[^}]*overflow-y:\s*auto;")
+        self.assertRegex(css, r"\.sidebar\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0;")
+        self.assertRegex(
+            css,
+            r"\.gauge-card\s*\{[^}]*flex:\s*0\s+0\s+184px;[^}]*height:\s*184px;[^}]*min-height:\s*184px;",
+        )
 
 
 if __name__ == "__main__":

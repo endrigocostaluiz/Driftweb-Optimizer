@@ -11,7 +11,7 @@ import webbrowser
 
 from .controller import OptimizerController
 from .server import OptimizerServer
-from .system_info import is_admin, relaunch_as_admin
+from .system_info import is_admin, relaunch_as_admin, strip_pyinstaller_env
 
 
 def find_app_browser() -> tuple[str | None, str]:
@@ -105,7 +105,7 @@ def run_app() -> None:
         cmd = [
             browser_exe,
             f"--app={server.app_url}",
-            "--window-size=1180,760",
+            "--window-size=1320,820",
             f"--user-data-dir={profile_dir}",
             "--no-first-run",
             "--no-default-browser-check",
@@ -115,6 +115,7 @@ def run_app() -> None:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            env=strip_pyinstaller_env(),
         )
     else:
         webbrowser.open(server.app_url)

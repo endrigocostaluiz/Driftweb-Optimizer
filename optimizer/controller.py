@@ -52,6 +52,7 @@ _INTERNAL_LOG_PREFIXES = (
     "Pasta não",
     "Nenhum",
     "Tempo limite",
+    "Tempo sem",
 )
 
 
@@ -708,6 +709,7 @@ class OptimizerController:
         def on_all_done(results: list[TaskResult]) -> None:
             freed_total = sum(r.freed_bytes for r in results)
             done_count = sum(1 for r in results if r.status == TaskStatus.DONE)
+            skipped_count = sum(1 for r in results if r.status == TaskStatus.SKIPPED)
             err_count = sum(1 for r in results if r.status == TaskStatus.ERROR)
             admin_skipped = sum(1 for r in results if r.status == TaskStatus.REQUIRES_ADMIN)
             cancelled_count = sum(1 for r in results if r.status == TaskStatus.CANCELLED)
@@ -717,6 +719,8 @@ class OptimizerController:
                 f"Otimização finalizada: {done_count} concluídas, "
                 f"{format_bytes(freed_total)} liberados"
             )
+            if skipped_count:
+                summary_text += f", {skipped_count} adiadas"
             if admin_skipped:
                 summary_text += f", {admin_skipped} requerem Admin"
             if err_count:
@@ -730,6 +734,7 @@ class OptimizerController:
                 "freed_bytes": freed_total,
                 "freed_fmt": format_bytes(freed_total),
                 "done_count": done_count,
+                "skipped_count": skipped_count,
                 "err_count": err_count,
                 "admin_skipped": admin_skipped,
                 "cancelled_count": cancelled_count,

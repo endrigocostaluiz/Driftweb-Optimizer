@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 
 from . import APP_NAME, APP_VERSION, GITHUB_REPO
+from .system_info import strip_pyinstaller_env
 
 
 @dataclass(frozen=True)
@@ -341,6 +342,8 @@ def build_updater_ps1(
         "    }\n"
         "}\n"
         "if (Test-Path -LiteralPath $targetExe) {\n"
+        "    Get-ChildItem Env:_PYI_* -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue\n"
+        "    Remove-Item Env:_MEIPASS2 -ErrorAction SilentlyContinue\n"
         "    for ($j = 0; $j -lt 8; $j++) {\n"
         "        try {\n"
         "            Start-Process -FilePath $targetExe -ArgumentList '--skip-update' -ErrorAction Stop\n"
@@ -387,6 +390,7 @@ def launch_replace_and_restart(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        env=strip_pyinstaller_env(),
         creationflags=flags,
     )
     return ps_path

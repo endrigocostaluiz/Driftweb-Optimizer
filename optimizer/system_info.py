@@ -15,12 +15,31 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 import winreg
 
 from .models import ScanMetrics, SystemSnapshot
 
 FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
+_PYINSTALLER_ENV_KEYS = frozenset(
+    {
+        "_PYI_APPLICATION_HOME_DIR",
+        "_PYI_ARCHIVE_FILE",
+        "_PYI_PARENT_PROCESS_LEVEL",
+        "_PYI_SPLASH_IPC",
+        "_MEIPASS2",
+    }
+)
+
+
+def strip_pyinstaller_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return an env dict without PyInstaller onefile state so child processes start clean."""
+    source = os.environ if env is None else env
+    return {
+        k: v
+        for k, v in source.items()
+        if not k.startswith("_PYI_") and k not in _PYINSTALLER_ENV_KEYS
+    }
 
 
 class _MemoryStatusEx(ctypes.Structure):
@@ -61,6 +80,7 @@ def is_admin() -> bool:
 
 def relaunch_as_admin(script_path: Path, extra_args: str = "") -> bool:
     """Prompt UAC elevation to relaunch the GUI entry point as Administrator."""
+    saved_pyi: dict[str, str] = {}
     try:
         exe = Path(sys.executable).resolve()
         suffix = f" {extra_args.strip()}" if extra_args.strip() else ""
@@ -73,6 +93,9 @@ def relaunch_as_admin(script_path: Path, extra_args: str = "") -> bool:
             target_exe = str(pythonw if pythonw.exists() else exe)
             params = f'"{script_path}"{suffix}'
             work_dir = str(script_path.parent)
+        for key in list(os.environ.keys()):
+            if key.startswith("_PYI_") or key in _PYINSTALLER_ENV_KEYS:
+                saved_pyi[key] = os.environ.pop(key)
         rc = ctypes.windll.shell32.ShellExecuteW(
             None,
             "runas",
@@ -84,6 +107,9 @@ def relaunch_as_admin(script_path: Path, extra_args: str = "") -> bool:
         return rc > 32
     except (AttributeError, OSError):
         return False
+    finally:
+        for key, value in saved_pyi.items():
+            os.environ[key] = value
 
 
 def get_ram_info() -> tuple[int, int, float]:

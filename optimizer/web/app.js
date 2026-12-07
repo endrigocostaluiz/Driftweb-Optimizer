@@ -1247,7 +1247,9 @@
       if (data.summary) {
         const s = data.summary;
         const rebootNote = s.needs_reboot
-          ? `<div class="modal-list"><strong>Aviso:</strong> o catálogo Winsock foi resetado. Reinicie o computador para concluir.</div>`
+          ? s.skipped_count > 0
+            ? `<div class="modal-list"><strong>Aviso:</strong> etapas de reparo do Windows foram adiadas por reinício pendente e as demais seguiram normalmente. Reinicie o computador para concluir.</div>`
+            : `<div class="modal-list"><strong>Aviso:</strong> ajustes de sistema/rede exigem reinicialização. Reinicie o computador para concluir.</div>`
           : "";
         showModal({
           title: "Otimização concluída",

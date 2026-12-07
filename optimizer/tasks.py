@@ -17,6 +17,7 @@ from .registry_cleaner import RegistryCleaner
 from .system_info import (
     empty_recycle_bin,
     format_bytes,
+    has_pending_reboot,
     is_protected_runtime_path,
     is_reparse_point,
     query_recycle_bin,
@@ -629,6 +630,18 @@ def clean_directory_contents(
 _HEAVY_SERVICING_TASKS = frozenset(
     ("dism_component_cleanup", "dism_restore", "sfc_scan", "defrag_optimize")
 )
+_SERVICING_TASK_IDS = frozenset(
+    ("dism_component_cleanup", "dism_restore", "sfc_scan")
+)
+_PENDING_REBOOT_MARKERS = (
+    "reparo de sistema pendente",
+    "system repair pending",
+    "requires reboot to complete",
+    "reinicialização para ser concluído",
+    "reinicializacao para ser concluido",
+    "0x800f0821",
+    "0x800f0906",
+)
 _FAST_CMD_TIMEOUTS: dict[str, float] = {
     "flush_dns": 30.0,
     "arp_cache": 30.0,
@@ -676,6 +689,7 @@ def run_command_streaming(
     on_proc_started: Callable[[subprocess.Popen[bytes]], None] | None = None,
     skip_event: threading.Event | None = None,
     timeout_seconds: float | None = None,
+    idle_timeout_seconds: float | None = None,
 ) -> int:
     """Run a Windows CLI command hidden, streaming live output lines via on_log."""
     creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -689,6 +703,8 @@ def run_command_streaming(
     )
     if on_proc_started:
         on_proc_started(proc)
+
+    last_activity = [time.monotonic()]
 
     def _emit_line(line: str) -> None:
         cleaned = line.strip()
@@ -723,6 +739,7 @@ def run_command_streaming(
                 chunk = os.read(fd, 4096)
                 if not chunk:
                     break
+                last_activity[0] = time.monotonic()
                 raw_buf += chunk
                 if is_utf16 is None:
                     if len(raw_buf) < 2:
@@ -782,6 +799,7 @@ def run_command_streaming(
 
     started_at = time.monotonic()
     timed_out = False
+    idle_timed_out = False
     while True:
         should_stop = (cancel_event is not None and cancel_event.is_set()) or (
             skip_event is not None and skip_event.is_set()
@@ -789,10 +807,16 @@ def run_command_streaming(
         if should_stop:
             _terminate_process_tree(proc)
             break
-        if timeout_seconds is not None and (time.monotonic() - started_at) >= timeout_seconds:
+        now = time.monotonic()
+        if timeout_seconds is not None and (now - started_at) >= timeout_seconds:
             timed_out = True
             _terminate_process_tree(proc)
             _emit_line("Tempo limite atingido; encerrando comando para evitar travamento.")
+            break
+        if idle_timeout_seconds is not None and (now - last_activity[0]) >= idle_timeout_seconds:
+            idle_timed_out = True
+            _terminate_process_tree(proc)
+            _emit_line("Tempo sem resposta atingido; avançando para a próxima etapa.")
             break
         try:
             proc.wait(timeout=0.2)
@@ -801,6 +825,8 @@ def run_command_streaming(
             continue
 
     reader_thread.join(timeout=1.0)
+    if idle_timed_out:
+        return -125
     if timed_out:
         return -124
     return int(proc.returncode if proc.returncode is not None else -1)
@@ -1095,17 +1121,35 @@ class TaskRunner:
             on_log(msg)
             return TaskResult(task_id=task.id, status=TaskStatus.ERROR, message=msg, return_code=-1)
 
+        pending_reboot = has_pending_reboot() if task.id in _SERVICING_TASK_IDS else False
         on_log(f"Executando: {' '.join(cmd)}")
-        if task.id in _HEAVY_SERVICING_TASKS:
+        if pending_reboot:
+            on_log(
+                "Aviso: reinício pendente detectado — executando com limite de "
+                "inatividade (90s) para continuar automaticamente caso o Windows aguarde reinicialização."
+            )
+        elif task.id in _HEAVY_SERVICING_TASKS:
             on_log("Aviso: esta etapa do Windows pode demorar alguns minutos.")
+
+        idle_limit = (
+            90.0
+            if pending_reboot
+            else (300.0 if task.id in _HEAVY_SERVICING_TASKS else None)
+        )
+        seen_lines: list[str] = []
+
+        def _capture_log(line: str) -> None:
+            seen_lines.append(line)
+            on_log(line)
 
         rc = run_command_streaming(
             cmd,
             cancel_event=cancel_event,
-            on_log=on_log,
+            on_log=_capture_log,
             on_proc_started=self._set_active_proc,
             skip_event=skip_event,
             timeout_seconds=_FAST_CMD_TIMEOUTS.get(task.id),
+            idle_timeout_seconds=idle_limit,
         )
         self._set_active_proc(None)
 
@@ -1135,6 +1179,24 @@ class TaskRunner:
                 message=msg,
                 return_code=rc,
                 requires_reboot=task.requires_reboot,
+            )
+
+        reboot_refusal = any(
+            any(marker in ln.lower() for marker in _PENDING_REBOOT_MARKERS)
+            for ln in seen_lines
+        )
+        if task.id in _HEAVY_SERVICING_TASKS and (
+            rc == -125 or reboot_refusal or pending_reboot
+        ):
+            on_log(
+                "Aviso: etapa adiada (reinício pendente ou sem resposta). Seguindo para a próxima etapa..."
+            )
+            return TaskResult(
+                task_id=task.id,
+                status=TaskStatus.SKIPPED,
+                message="Adiado: Windows exige reinício pendente. Seguindo próximas etapas.",
+                return_code=rc,
+                requires_reboot=True,
             )
 
         return TaskResult(
