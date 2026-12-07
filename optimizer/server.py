@@ -140,6 +140,18 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self._handle_sse()
             return
 
+        if path == "/api/startup":
+            self._send_json(HTTPStatus.OK, self.server_owner.controller.get_startup_apps())
+            return
+
+        if path == "/api/power":
+            self._send_json(HTTPStatus.OK, self.server_owner.controller.get_power_plan())
+            return
+
+        if path == "/api/processes/top":
+            self._send_json(HTTPStatus.OK, self.server_owner.controller.get_top_ram_processes(5))
+            return
+
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
 
     def do_POST(self) -> None:
@@ -196,6 +208,27 @@ class _RequestHandler(BaseHTTPRequestHandler):
         if path == "/api/update/check":
             started = ctrl.check_updates_now(auto_apply=True, manual=True)
             self._send_json(HTTPStatus.OK, {"started": started})
+            return
+
+        if path == "/api/power":
+            body = self._read_json_body()
+            mode = str(body.get("mode", ""))
+            try:
+                res = ctrl.set_power_plan(mode)
+                self._send_json(HTTPStatus.OK, res)
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        if path == "/api/startup/toggle":
+            body = self._read_json_body()
+            name = str(body.get("name", ""))
+            enabled = bool(body.get("enabled", True))
+            try:
+                res = ctrl.set_startup_enabled(name, enabled)
+                self._send_json(HTTPStatus.OK, res)
+            except KeyError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
 
         if path == "/api/logs/clear":
@@ -325,6 +358,9 @@ class OptimizerServer:
             timer.start()
 
     def _grace_check(self) -> None:
+        if self.controller.is_update_busy:
+            self.schedule_grace_shutdown(delay=3.0)
+            return
         with self._client_lock:
             if self._active_sse == 0:
                 self.request_shutdown()
@@ -342,7 +378,8 @@ class OptimizerServer:
                 self._shutdown_timer.cancel()
                 self._shutdown_timer = None
         try:
-            self._httpd.shutdown()
+            if self._thread is not None and self._thread.is_alive():
+                self._httpd.shutdown()
             self._httpd.server_close()
         except OSError:
             pass

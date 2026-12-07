@@ -178,7 +178,7 @@ def build_html(icon_uri: str, preview_uri: str) -> str:
         Limpeza, Análise e Otimização Inteligente para Windows 10/11
       </p>
       <div class="pills">
-        <span class="pill pill--emerald"><span class="dot"></span>16 Módulos</span>
+        <span class="pill pill--emerald"><span class="dot"></span>18 Módulos</span>
         <span class="pill pill--cyan"><span class="dot"></span>Auto-Update</span>
         <span class="pill pill--violet"><span class="dot"></span>Zero Dependências</span>
         <span class="pill pill--amber"><span class="dot"></span>Windows 10/11</span>

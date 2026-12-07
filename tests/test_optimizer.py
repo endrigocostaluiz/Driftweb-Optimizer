@@ -28,10 +28,14 @@ from optimizer.registry_cleaner import (
     is_safe_orphan_path,
 )
 from optimizer.server import OptimizerServer
+from optimizer.startup_manager import is_startup_approved_enabled, set_startup_app_enabled
 from optimizer.system_info import (
+    _parse_powercfg_list,
     calculate_health_score,
     explain_health_score,
     format_bytes,
+    get_power_plan_info,
+    get_top_ram_processes,
     is_protected_runtime_path,
     query_recycle_bin,
     scan_directories,
@@ -39,9 +43,12 @@ from optimizer.system_info import (
 from optimizer.tasks import (
     TaskRegistry,
     TaskRunner,
+    _get_browser_cache_dirs,
     clean_directory_contents,
+    clean_thumbcache_files,
     decode_windows_output,
     run_command_streaming,
+    scan_thumbcache_files,
 )
 from optimizer.updater import (
     ReleaseInfo,
@@ -186,7 +193,7 @@ class TestDecodingAndHealth(unittest.TestCase):
 
     def test_registry_contains_all_sixteen_tasks_with_benefits(self) -> None:
         tasks = TaskRegistry.get_tasks()
-        self.assertEqual(len(tasks), 16)
+        self.assertEqual(len(tasks), 18)
         ids = {t.id for t in tasks}
         self.assertEqual(
             ids,
@@ -198,6 +205,8 @@ class TestDecodingAndHealth(unittest.TestCase):
                 "crash_reports",
                 "windows_update_cache",
                 "recycle_bin",
+                "browser_cache",
+                "delivery_thumb_cache",
                 "flush_dns",
                 "arp_cache",
                 "renew_ip",
@@ -347,12 +356,13 @@ class TestControllerAndServer(unittest.TestCase):
                 with urlopen(req_state) as resp:
                     self.assertEqual(resp.status, 200)
                     state_data = json.loads(resp.read().decode("utf-8"))
-                    self.assertEqual(len(state_data["tasks"]), 16)
+                    self.assertEqual(len(state_data["tasks"]), 18)
+                    self.assertIn("power_plan", state_data)
                     self.assertFalse(state_data["has_session_scan"])
                     for task_item in state_data["tasks"]:
                         self.assertTrue(task_item["benefit"])
 
-                # Quick preset enables the 6 safe defaults
+                # Quick preset enables the safe defaults including new browser/thumb modules
                 req_quick = Request(
                     f"{srv.base_url}/api/preset",
                     data=json.dumps({"preset": "quick"}).encode("utf-8"),
@@ -374,6 +384,8 @@ class TestControllerAndServer(unittest.TestCase):
                             "user_temp",
                             "windows_temp",
                             "crash_reports",
+                            "browser_cache",
+                            "delivery_thumb_cache",
                             "flush_dns",
                         },
                     )
@@ -723,11 +735,17 @@ class TestUpdater(unittest.TestCase):
             Path(r"C:\O'Reilly Tools\Driftweb Optimizer.exe"),
             Path(r"C:\O'Reilly Tools\Driftweb Optimizer.exe.new"),
             4321,
+            parent_pid=9999,
         )
         self.assertIn("O''Reilly Tools", script)
+        self.assertIn("$childPid = 4321", script)
+        self.assertIn("$parentPid = 9999", script)
+        self.assertIn("0x4D", script)
+        self.assertIn("0x5A", script)
+        self.assertIn("Move-Item -LiteralPath $targetExe -Destination $backupExe", script)
+        self.assertIn("Move-Item -LiteralPath $backupExe -Destination $targetExe", script)
+        self.assertIn("Start-Process -FilePath $targetExe -ArgumentList '--skip-update'", script)
         self.assertIn("--skip-update", script)
-        self.assertIn("$backupExe", script)
-        self.assertIn("Move-Item", script)
 
     def test_meipass_protected_from_temp_scan_and_clean(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -868,6 +886,8 @@ class TestUpdater(unittest.TestCase):
                 return empty_metrics
 
             with patch("optimizer.controller.scan_directories", side_effect=_fake_scan), patch(
+                "optimizer.controller.TaskRunner.scan_delivery_thumb_cache", return_value=empty_metrics
+            ), patch("optimizer.controller.query_recycle_bin", return_value=empty_metrics), patch(
                 "optimizer.controller.query_recycle_bin", return_value=empty_metrics
             ), patch("optimizer.controller.RegistryCleaner.scan", return_value=[]), patch(
                 "optimizer.system_info.get_disk_info", return_value=(600, 1000, 60.0)
@@ -885,6 +905,111 @@ class TestUpdater(unittest.TestCase):
                 self.assertEqual(snap["in_use_bytes"], 600 * 1024 * 1024)
                 self.assertEqual(snap["in_use_files"], 12)
                 self.assertEqual(snap["health_score"], 100)
+
+    def test_server_does_not_shutdown_while_update_busy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = OptimizerController(config_store=ConfigStore(Path(tmp) / "cfg.json"))
+            srv = OptimizerServer(controller=ctrl, auto_shutdown=True)
+            try:
+                ctrl._update_in_progress = True
+                srv._grace_check()
+                self.assertFalse(srv.shutdown_event.is_set())
+
+                ctrl._update_in_progress = False
+                srv._grace_check()
+                self.assertTrue(srv.shutdown_event.is_set())
+            finally:
+                srv.stop()
+
+
+class TestV26PerformanceFeatures(unittest.TestCase):
+    def test_browser_cache_and_thumbcache_safety(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            local = Path(tmp) / "local"
+            roaming = Path(tmp) / "roaming"
+            chrome_def = local / "Google" / "Chrome" / "User Data" / "Default"
+            (chrome_def / "Cache" / "Cache_Data").mkdir(parents=True)
+            (chrome_def / "Code Cache").mkdir(parents=True)
+            (chrome_def / "Cookies").write_bytes(b"keep-me")
+            ff_prof = local / "Mozilla" / "Firefox" / "Profiles" / "abc.default-release"
+            (ff_prof / "cache2").mkdir(parents=True)
+
+            dirs = _get_browser_cache_dirs(local_app_data=local, roaming_app_data=roaming)
+            names = [p.as_posix() for p in dirs]
+            self.assertTrue(any(n.endswith("Default/Cache/Cache_Data") for n in names))
+            self.assertTrue(any(n.endswith("Default/Code Cache") for n in names))
+            self.assertTrue(any(n.endswith("abc.default-release/cache2") for n in names))
+            self.assertFalse(any("Cookies" in n for n in names))
+
+            explorer_dir = local / "Microsoft" / "Windows" / "Explorer"
+            explorer_dir.mkdir(parents=True)
+            (explorer_dir / "thumbcache_256.db").write_bytes(b"a" * 120)
+            (explorer_dir / "iconcache_32.db").write_bytes(b"b" * 80)
+            (explorer_dir / "keep_settings.dat").write_bytes(b"c" * 50)
+
+            m = scan_thumbcache_files(explorer_dir)
+            self.assertEqual(m.file_count, 2)
+            self.assertEqual(m.total_bytes, 200)
+            freed, deleted, skipped, _ = clean_thumbcache_files(explorer_dir)
+            self.assertEqual(freed, 200)
+            self.assertEqual(deleted, 2)
+            self.assertEqual(skipped, 0)
+            self.assertTrue((explorer_dir / "keep_settings.dat").exists())
+
+    def test_top_ram_processes_parsing_ptbr_and_en(self) -> None:
+        sample_csv = (
+            '"System Idle Process","0","Services","0","8 K"\n'
+            '"chrome.exe","100","Console","1","100.000 K"\n'
+            '"chrome.exe","101","Console","1","50,000 K"\n'
+            '"Code.exe","200","Console","1","120.000 K"\n'
+        )
+        top = get_top_ram_processes(limit=2, _raw_csv=sample_csv)
+        self.assertEqual(len(top), 2)
+        self.assertEqual(top[0]["name"], "chrome.exe")
+        self.assertEqual(top[0]["count"], 2)
+        self.assertEqual(top[0]["bytes"], 150000 * 1024)
+        self.assertEqual(top[1]["name"], "Code.exe")
+
+    def test_powercfg_parsing_and_startup_approved_flags(self) -> None:
+        raw_plans = (
+            "GUID do Esquema de Energia: 381b4222-f694-41f0-9685-ff5bb260df2e  (Equilibrado)\n"
+            "GUID do Esquema de Energia: b9ad3620-bab9-4247-8c00-92417ade4636  (Desempenho Máximo) *\n"
+        )
+        parsed = _parse_powercfg_list(raw_plans)
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(parsed[1]["mode"], "ultimate")
+        self.assertTrue(parsed[1]["active"])
+        info = get_power_plan_info(_raw_list=raw_plans)
+        self.assertEqual(info["active_mode"], "ultimate")
+        self.assertEqual(info["active_label"], "Desempenho Máximo")
+
+        self.assertTrue(is_startup_approved_enabled(None))
+        self.assertTrue(is_startup_approved_enabled(b"\x02" + b"\x00" * 11))
+        self.assertFalse(is_startup_approved_enabled(b"\x03" + b"\x00" * 11))
+        with self.assertRaises(KeyError):
+            set_startup_app_enabled("", True)
+
+    def test_v26_http_endpoints(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = OptimizerController(config_store=ConfigStore(Path(tmp) / "cfg.json"))
+            srv = OptimizerServer(controller=ctrl, auto_shutdown=False)
+            srv.start()
+            try:
+                for path, key in (
+                    ("/api/power", "active_mode"),
+                    ("/api/startup", "apps"),
+                    ("/api/processes/top", "processes"),
+                ):
+                    req = Request(
+                        f"{srv.base_url}{path}",
+                        headers={"X-Auth-Token": srv.auth_token},
+                    )
+                    with urlopen(req) as resp:
+                        self.assertEqual(resp.status, 200)
+                        body = json.loads(resp.read().decode("utf-8"))
+                        self.assertIn(key, body)
+            finally:
+                srv.stop()
 
 
 if __name__ == "__main__":

@@ -64,8 +64,168 @@ def _get_local_app_data() -> Path:
     return Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
 
 
+def _get_roaming_app_data() -> Path:
+    return Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+
+
 def _get_system_root() -> Path:
     return Path(os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows")
+
+
+def _get_browser_cache_dirs(
+    local_app_data: Path | None = None,
+    roaming_app_data: Path | None = None,
+) -> list[Path]:
+    """Return ONLY safe cache folders of major browsers (never cookies, logins, or history)."""
+    local = local_app_data or _get_local_app_data()
+    roaming = roaming_app_data or _get_roaming_app_data()
+    targets: list[Path] = []
+
+    chromium_roots = (
+        local / "Google" / "Chrome" / "User Data",
+        local / "Microsoft" / "Edge" / "User Data",
+        local / "BraveSoftware" / "Brave-Browser" / "User Data",
+        local / "Opera Software" / "Opera Stable",
+        local / "Opera Software" / "Opera GX Stable",
+        roaming / "Opera Software" / "Opera Stable",
+        roaming / "Opera Software" / "Opera GX Stable",
+    )
+
+    def _collect_chromium_profile(profile_dir: Path) -> None:
+        if "driftweboptimizer" in str(profile_dir).lower():
+            return
+        cache_data = profile_dir / "Cache" / "Cache_Data"
+        if cache_data.is_dir():
+            targets.append(cache_data)
+        elif (profile_dir / "Cache").is_dir():
+            targets.append(profile_dir / "Cache")
+        for extra in ("Code Cache", "GPUCache"):
+            if (profile_dir / extra).is_dir():
+                targets.append(profile_dir / extra)
+
+    for root in chromium_roots:
+        if not root.exists() or not root.is_dir():
+            continue
+        _collect_chromium_profile(root)
+        try:
+            for entry in os.scandir(root):
+                if entry.is_dir(follow_symlinks=False) and (
+                    entry.name == "Default" or entry.name.startswith("Profile ")
+                ):
+                    _collect_chromium_profile(Path(entry.path))
+        except OSError:
+            continue
+
+    firefox_profiles = local / "Mozilla" / "Firefox" / "Profiles"
+    if firefox_profiles.exists() and firefox_profiles.is_dir():
+        try:
+            for entry in os.scandir(firefox_profiles):
+                if entry.is_dir(follow_symlinks=False):
+                    cache2 = Path(entry.path) / "cache2"
+                    if cache2.is_dir():
+                        targets.append(cache2)
+        except OSError:
+            pass
+
+    return targets
+
+
+def _get_delivery_opt_dirs() -> list[Path]:
+    sys_root = _get_system_root()
+    return [
+        sys_root / "SoftwareDistribution" / "DeliveryOptimization" / "Cache",
+        sys_root
+        / "ServiceProfiles"
+        / "NetworkService"
+        / "AppData"
+        / "Local"
+        / "Microsoft"
+        / "Windows"
+        / "DeliveryOptimization"
+        / "Cache",
+    ]
+
+
+def _is_thumbcache_filename(name: str) -> bool:
+    lower = name.lower()
+    return lower.endswith(".db") and (
+        lower.startswith("thumbcache_") or lower.startswith("iconcache_")
+    )
+
+
+def scan_thumbcache_files(
+    explorer_dir: Path | None = None,
+    cancel_event: threading.Event | None = None,
+) -> ScanMetrics:
+    """Measure only thumbcache_*.db / iconcache_*.db files in Windows Explorer cache."""
+    target_dir = explorer_dir or (_get_local_app_data() / "Microsoft" / "Windows" / "Explorer")
+    metrics = ScanMetrics()
+    if not target_dir.exists() or not target_dir.is_dir() or is_reparse_point(target_dir):
+        return metrics
+    metrics.exists = True
+    try:
+        with os.scandir(target_dir) as entries:
+            for entry in entries:
+                if cancel_event and cancel_event.is_set():
+                    break
+                if not _is_thumbcache_filename(entry.name):
+                    continue
+                entry_path = Path(entry.path)
+                try:
+                    if entry.is_symlink() or is_reparse_point(entry_path):
+                        continue
+                    if entry.is_file(follow_symlinks=False):
+                        metrics.total_bytes += int(entry.stat(follow_symlinks=False).st_size)
+                        metrics.file_count += 1
+                except OSError:
+                    metrics.inaccessible_count += 1
+    except OSError:
+        metrics.inaccessible_count += 1
+    return metrics
+
+
+def clean_thumbcache_files(
+    explorer_dir: Path | None = None,
+    cancel_event: threading.Event | None = None,
+    skip_event: threading.Event | None = None,
+) -> tuple[int, int, int, int]:
+    """Remove only thumbcache_*.db and iconcache_*.db inside Explorer cache directory."""
+    target_dir = explorer_dir or (_get_local_app_data() / "Microsoft" / "Windows" / "Explorer")
+    if not target_dir.exists() or not target_dir.is_dir() or is_reparse_point(target_dir):
+        return 0, 0, 0, 0
+    freed = 0
+    deleted = 0
+    skipped = 0
+    skipped_bytes = 0
+    try:
+        entries = list(os.scandir(target_dir))
+    except OSError:
+        return 0, 0, 1, 0
+
+    for entry in entries:
+        if (cancel_event and cancel_event.is_set()) or (skip_event and skip_event.is_set()):
+            break
+        if not _is_thumbcache_filename(entry.name):
+            continue
+        entry_path = Path(entry.path)
+        try:
+            if entry.is_symlink() or is_reparse_point(entry_path) or not entry.is_file(follow_symlinks=False):
+                continue
+            size = int(entry.stat(follow_symlinks=False).st_size)
+            try:
+                os.chmod(entry_path, 0o666)
+            except OSError:
+                pass
+            try:
+                entry_path.unlink()
+                freed += size
+                deleted += 1
+            except OSError:
+                skipped += 1
+                skipped_bytes += size
+        except OSError:
+            skipped += 1
+    return freed, deleted, skipped, skipped_bytes
 
 
 def _get_nvidia_cache_dirs() -> list[Path]:
@@ -203,6 +363,32 @@ class TaskRegistry:
                 badge_tone="warning",
                 is_analyzable=True,
                 is_disruptive=True,
+            ),
+            OptimizationTask(
+                id="browser_cache",
+                title="Cache de Navegadores",
+                description="Limpa apenas arquivos temporários de cache de Chrome, Edge, Brave, Opera e Firefox (sem senhas ou cookies).",
+                benefit="Libera centenas de MB a vários GB e acelera o carregamento de páginas sem apagar logins.",
+                command_hint="Chrome / Edge / Brave / Firefox (somente Cache)",
+                category=TaskCategory.LIMPEZA,
+                default_enabled=True,
+                requires_admin=False,
+                badge_text="Seguro",
+                badge_tone="accent",
+                is_analyzable=True,
+            ),
+            OptimizationTask(
+                id="delivery_thumb_cache",
+                title="Otimização de Entrega e Miniaturas",
+                description="Remove caches antigos de atualizações P2P (Delivery Optimization) e miniaturas (thumbcache_*.db) do Explorer.",
+                benefit="Recupera vários GB extras no disco C: e corrige ícones ou pré-visualizações travadas.",
+                command_hint="DeliveryOptimization\\Cache + Explorer thumbcache",
+                category=TaskCategory.LIMPEZA,
+                default_enabled=True,
+                requires_admin=False,
+                badge_text="Seguro",
+                badge_tone="accent",
+                is_analyzable=True,
             ),
             # ---------------- Rede (4) ----------------
             OptimizationTask(
@@ -342,6 +528,8 @@ class TaskRegistry:
             "user_temp": _get_user_temp_dirs,
             "crash_reports": _get_crash_report_dirs,
             "windows_update_cache": _get_windows_update_cache_dirs,
+            "browser_cache": _get_browser_cache_dirs,
+            "delivery_thumb_cache": _get_delivery_opt_dirs,
         }
         factory = mapping.get(task_id)
         return factory() if factory else []
@@ -356,12 +544,16 @@ def clean_directory_contents(
     _state: dict[str, float | int] | None = None,
 ) -> tuple[int, int, int]:
     """Delete files and child directories inside root_dir without deleting root_dir itself."""
-    if (
-        not root_dir.exists()
-        or not root_dir.is_dir()
-        or is_reparse_point(root_dir)
-        or is_protected_runtime_path(root_dir)
-    ):
+    try:
+        unreadable = (
+            not root_dir.exists()
+            or not root_dir.is_dir()
+            or is_reparse_point(root_dir)
+            or is_protected_runtime_path(root_dir)
+        )
+    except OSError:
+        return 0, 0, 1
+    if unreadable:
         return 0, 0, 0
 
     freed_bytes = 0
@@ -659,6 +851,15 @@ class TaskRunner:
                 elif task.id == "registry_cleanup":
                     issues = RegistryCleaner().scan(cancel_event=cancel_event)
                     metrics = ScanMetrics(exists=True, total_bytes=0, file_count=len(issues))
+                elif task.id == "delivery_thumb_cache":
+                    metrics = self.scan_delivery_thumb_cache(
+                        cancel_event=cancel_event,
+                        on_progress=(
+                            (lambda count, total_b, tid=task.id: on_task_scan_progress(tid, count, total_b))
+                            if on_task_scan_progress
+                            else None
+                        ),
+                    )
                 else:
                     paths = TaskRegistry.get_target_paths(task.id)
                     progress_cb = (
@@ -734,6 +935,76 @@ class TaskRunner:
 
         on_all_done(results)
 
+    @staticmethod
+    def scan_delivery_thumb_cache(
+        cancel_event: threading.Event | None = None,
+        on_progress: Callable[[int, int], None] | None = None,
+    ) -> ScanMetrics:
+        dir_m = scan_directories(
+            _get_delivery_opt_dirs(),
+            cancel_event=cancel_event,
+            on_progress=on_progress,
+        )
+        thumb_m = scan_thumbcache_files(cancel_event=cancel_event)
+        return ScanMetrics(
+            exists=dir_m.exists or thumb_m.exists,
+            total_bytes=dir_m.total_bytes + thumb_m.total_bytes,
+            file_count=dir_m.file_count + thumb_m.file_count,
+            inaccessible_count=dir_m.inaccessible_count + thumb_m.inaccessible_count,
+        )
+
+    def _run_delivery_thumb_cache(
+        self,
+        task: OptimizationTask,
+        cancel_event: threading.Event,
+        on_log: LogCallback,
+        skip_event: threading.Event | None = None,
+        on_task_progress: Callable[[float], None] | None = None,
+        expected_count: int = 0,
+    ) -> TaskResult:
+        def _scaled(p: float) -> None:
+            if on_task_progress is not None:
+                on_task_progress(round(min(70.0, p * 0.7), 1))
+
+        dir_res = self._clean_task_dirs(
+            task,
+            cancel_event,
+            on_log,
+            skip_event=skip_event,
+            on_task_progress=_scaled,
+            expected_count=expected_count,
+        )
+        if cancel_event.is_set() or (skip_event is not None and skip_event.is_set()):
+            return dir_res
+
+        if on_task_progress is not None:
+            on_task_progress(75.0)
+        explorer_dir = _get_local_app_data() / "Microsoft" / "Windows" / "Explorer"
+        on_log(f"Limpando miniaturas em: {explorer_dir}")
+        t_freed, t_del, t_skip, t_skip_b = clean_thumbcache_files(
+            explorer_dir,
+            cancel_event=cancel_event,
+            skip_event=skip_event,
+        )
+        total_freed = dir_res.freed_bytes + t_freed
+        total_del = dir_res.deleted_files + t_del
+        total_skip = dir_res.skipped_files + t_skip
+        total_skip_b = dir_res.skipped_bytes + t_skip_b
+        msg = (
+            f"Liberados {format_bytes(total_freed)} "
+            f"({total_del} arquivos removidos, {total_skip} em uso)."
+        )
+        on_log(msg)
+        return TaskResult(
+            task_id=task.id,
+            status=TaskStatus.DONE,
+            message=msg,
+            freed_bytes=total_freed,
+            deleted_files=total_del,
+            skipped_files=total_skip,
+            skipped_bytes=total_skip_b,
+        )
+
     def _execute_single(
         self,
         task: OptimizationTask,
@@ -753,6 +1024,16 @@ class TaskRunner:
                 on_log,
                 skip_event=skip_event,
                 on_task_progress=on_task_progress,
+            )
+
+        if task.id == "delivery_thumb_cache":
+            return self._run_delivery_thumb_cache(
+                task,
+                cancel_event,
+                on_log,
+                skip_event=skip_event,
+                on_task_progress=on_task_progress,
+                expected_count=expected_count,
             )
 
         if task.id == "windows_update_cache":
@@ -881,11 +1162,11 @@ class TaskRunner:
         denom = max(expected_count, 0)
         if denom == 0:
             for target in paths:
-                if target.exists() and target.is_dir():
-                    try:
+                try:
+                    if target.exists() and target.is_dir():
                         denom += sum(1 for _ in os.scandir(target))
-                    except OSError:
-                        pass
+                except OSError:
+                    pass
         denom = max(denom, 1)
 
         def _dir_prog(seen: int) -> None:
@@ -904,7 +1185,13 @@ class TaskRunner:
         for target in paths:
             if cancel_event.is_set() or (skip_event is not None and skip_event.is_set()):
                 break
-            if not target.exists():
+            try:
+                target_exists = target.exists()
+            except OSError:
+                total_skipped += 1
+                on_log(f"Acesso negado (requer Admin ou sistema): {target}")
+                continue
+            if not target_exists:
                 on_log(f"Pasta não encontrada (ok): {target}")
                 continue
             any_exists = True

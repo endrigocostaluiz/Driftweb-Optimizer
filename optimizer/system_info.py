@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import csv
 from datetime import datetime
+import io
 import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
-from typing import Callable
+from typing import Any, Callable
 import winreg
 
 from .models import ScanMetrics, SystemSnapshot
@@ -204,9 +208,12 @@ def scan_directories(
     last_emit = time.monotonic()
 
     for base in paths:
-        if base.exists() and base.is_dir() and not is_reparse_point(base):
-            metrics.exists = True
-            stack.append(base)
+        try:
+            if base.exists() and base.is_dir() and not is_reparse_point(base):
+                metrics.exists = True
+                stack.append(base)
+        except OSError:
+            metrics.inaccessible_count += 1
 
     while stack:
         if cancel_event and cancel_event.is_set():
@@ -321,6 +328,226 @@ def explain_health_score(
     if pending_reboot:
         factors.append("Reinício pendente: -10")
     return factors
+
+
+_POWER_PLAN_GUIDS: dict[str, str] = {
+    "balanced": "381b4222-f694-41f0-9685-ff5bb260df2e",
+    "high_performance": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+    "ultimate": "e9a42b02-d5df-448d-aa00-03f14749eb61",
+}
+_POWER_PLAN_LABELS: dict[str, str] = {
+    "balanced": "Equilibrado",
+    "high_performance": "Alto Desempenho",
+    "ultimate": "Desempenho Máximo",
+    "custom": "Personalizado",
+}
+_GUID_RE = re.compile(
+    r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
+)
+
+
+def _decode_console_bytes(raw: bytes) -> str:
+    if not raw:
+        return ""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    oem_cp = "cp850"
+    try:
+        cp_num = int(ctypes.windll.kernel32.GetOEMCP())
+        if cp_num > 0:
+            oem_cp = f"cp{cp_num}"
+    except (AttributeError, OSError, ValueError):
+        pass
+    for enc in (oem_cp, "cp850", "cp1252"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("cp1252", errors="replace")
+
+
+def _classify_power_scheme(guid: str, name: str) -> str:
+    low_guid = guid.lower()
+    for mode, known_guid in _POWER_PLAN_GUIDS.items():
+        if low_guid == known_guid:
+            return mode
+    low_name = name.lower()
+    if "equilibrad" in low_name or "balanced" in low_name:
+        return "balanced"
+    if "desempenho m" in low_name or "ultimate" in low_name:
+        return "ultimate"
+    if "alto desempenho" in low_name or "high performance" in low_name:
+        return "high_performance"
+    return "custom"
+
+
+def _parse_powercfg_list(text: str) -> list[dict[str, Any]]:
+    plans: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        guid_match = _GUID_RE.search(line)
+        if not guid_match:
+            continue
+        guid = guid_match.group(1).lower()
+        name_match = re.search(r"\(([^)]+)\)", line)
+        raw_name = name_match.group(1).strip() if name_match else guid
+        active = line.rstrip().endswith("*")
+        mode = _classify_power_scheme(guid, raw_name)
+        plans.append({"guid": guid, "name": raw_name, "mode": mode, "active": active})
+    return plans
+
+
+def get_power_plan_info(_raw_list: str | None = None) -> dict[str, Any]:
+    """Return active Windows power scheme and mapped available presets."""
+    text = _raw_list
+    if text is None:
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            res = subprocess.run(
+                ["powercfg", "/list"],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                creationflags=creation_flags,
+                timeout=5,
+                check=False,
+            )
+            text = _decode_console_bytes(res.stdout)
+        except (OSError, subprocess.TimeoutExpired):
+            text = ""
+
+    plans = _parse_powercfg_list(text)
+    active = next((p for p in plans if p["active"]), None)
+    active_mode = active["mode"] if active else "custom"
+    active_name = active["name"] if active else "Desconhecido"
+    return {
+        "active_mode": active_mode,
+        "active_label": _POWER_PLAN_LABELS.get(active_mode, active_name),
+        "active_name": active_name,
+        "active_guid": active["guid"] if active else "",
+        "available_modes": [p["mode"] for p in plans],
+    }
+
+
+def set_power_plan(mode: str) -> dict[str, Any]:
+    """Switch active Windows power plan cleanly without duplicating existing schemes."""
+    target_mode = (mode or "").strip().lower()
+    if target_mode not in _POWER_PLAN_GUIDS:
+        raise ValueError(f"Plano de energia desconhecido: {mode}")
+
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        res_list = subprocess.run(
+            ["powercfg", "/list"],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            creationflags=creation_flags,
+            timeout=5,
+            check=False,
+        )
+        plans = _parse_powercfg_list(_decode_console_bytes(res_list.stdout))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        info = get_power_plan_info("")
+        info["switched"] = False
+        info["error"] = str(exc)
+        return info
+
+    match = next((p for p in plans if p["mode"] == target_mode), None)
+    target_guid = match["guid"] if match else None
+
+    if not target_guid:
+        base_guid = _POWER_PLAN_GUIDS[target_mode]
+        try:
+            res_dup = subprocess.run(
+                ["powercfg", "/duplicatescheme", base_guid],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                creationflags=creation_flags,
+                timeout=5,
+                check=False,
+            )
+            dup_text = _decode_console_bytes(res_dup.stdout) + _decode_console_bytes(res_dup.stderr)
+            g_match = _GUID_RE.search(dup_text)
+            if res_dup.returncode == 0 and g_match:
+                target_guid = g_match.group(1).lower()
+            else:
+                info = get_power_plan_info()
+                info["switched"] = False
+                info["error"] = "Plano indisponível neste dispositivo Windows (Modern Standby)."
+                return info
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            info = get_power_plan_info()
+            info["switched"] = False
+            info["error"] = str(exc)
+            return info
+
+    try:
+        res_set = subprocess.run(
+            ["powercfg", "/setactive", target_guid],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            creationflags=creation_flags,
+            timeout=5,
+            check=False,
+        )
+        ok = res_set.returncode == 0
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        info = get_power_plan_info()
+        info["switched"] = False
+        info["error"] = str(exc)
+        return info
+
+    info = get_power_plan_info()
+    info["switched"] = ok
+    if not ok:
+        info["error"] = "Falha ao ativar o plano de energia."
+    return info
+
+
+def get_top_ram_processes(limit: int = 5, _raw_csv: str | None = None) -> list[dict[str, Any]]:
+    """Aggregate live Windows RAM consumption by process image name and return top N."""
+    text = _raw_csv
+    if text is None:
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            res = subprocess.run(
+                ["tasklist", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                creationflags=creation_flags,
+                timeout=6,
+                check=False,
+            )
+            text = _decode_console_bytes(res.stdout)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+
+    totals: dict[str, dict[str, int]] = {}
+    reader = csv.reader(io.StringIO(text))
+    for row in reader:
+        if len(row) < 5:
+            continue
+        name = row[0].strip()
+        if not name or name.lower() in ("system idle process", "tempo ocioso do sistema"):
+            continue
+        kb_digits = re.sub(r"\D", "", row[4])
+        if not kb_digits:
+            continue
+        mem_bytes = int(kb_digits) * 1024
+        entry = totals.setdefault(name, {"bytes": 0, "count": 0})
+        entry["bytes"] += mem_bytes
+        entry["count"] += 1
+
+    ranked = sorted(totals.items(), key=lambda kv: kv[1]["bytes"], reverse=True)[: max(1, limit)]
+    return [
+        {
+            "name": name,
+            "count": info["count"],
+            "bytes": info["bytes"],
+            "fmt": format_bytes(info["bytes"]),
+        }
+        for name, info in ranked
+    ]
 
 
 class SystemInspector:

@@ -19,7 +19,7 @@
 
 <br />
 
-[Baixar Executável (.exe)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe) · [Ver todas as Releases e SHA-256](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest) · [O que é](#-o-que-é-e-para-que-serve) · [Módulos (16)](#-módulos-disponíveis-16) · [Como funciona](#-arquitetura-e-como-funciona) · [Como usar](#-como-baixar-e-usar)
+[Baixar Executável (.exe)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe) · [Ver todas as Releases e SHA-256](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest) · [O que é](#-o-que-é-e-para-que-serve) · [Módulos (18)](#-módulos-disponíveis-18) · [Como funciona](#-arquitetura-e-como-funciona) · [Como usar](#-como-baixar-e-usar)
 
 </div>
 
@@ -36,17 +36,18 @@ O **Driftweb Optimizer** nasceu para transformar o script de linha de comando [`
 Em vez de responder `S/N` às cegas em um terminal preto, você tem um painel visual moderno que:
 1. **Analisa o PC antes de apagar qualquer coisa** — mede quanto espaço está preso em caches gráficos, temporários, dumps de erro, Windows Update, Lixeira e entradas órfãs do Registro.
 2. **Explica o ganho de cada opção** — cada módulo traz descrição curta + bloco **"O que melhora"** para que você saiba exatamente o porquê de cada limpeza ou ajuste.
-3. **Permite ligar/desligar individualmente** qualquer uma das **16 ferramentas**, ou aplicar **Perfis Rápidos** em um clique.
-4. **Executa com segurança e transparência** — transmite progresso em `%` ao vivo, exibe logs detalhados em tempo real e cria backup `.reg` automático antes de limpar erros do Registro.
+3. **Permite ligar/desligar individualmente** qualquer uma das **18 ferramentas**, ou aplicar **Perfis Rápidos** em um clique.
+4. **Executa com segurança e transparência** — transmite progresso em `%` ao vivo, exibe barra estilo CMD no Console, monitora Top 5 processos de RAM, gerencia inicialização/energia e cria backup `.reg` automático antes de limpar erros do Registro.
 
 ---
 
 ## ✨ Principais recursos
 
-- **Análise em tempo real + Score de Saúde (`0–100`)** — monitora Disco `C:`, Memória RAM, pendência de reinício do Windows e espaço recuperável antes da limpeza.
-- **16 módulos com chaves Liga/Desliga** — separados por cores consistentes em **Limpeza** (esmeralda), **Rede** (ciano) e **Sistema e Disco** (violeta).
-- **Barra de progresso 12px com `%` ao vivo + progresso individual** — acompanha varredura de pastas grandes (como `%TEMP%`), saídas percentuais nativas (`DISM`, `SFC`, `defrag`), contador de tempo decorrido/última saída e botão **Pular etapa** no Console para avançar tarefas longas sem abortar a execução.
-- **Atualização automática pelo GitHub Releases** — ao iniciar, verifica a versão mais recente publicada no repositório, baixa e valida o executável (`MZ` + `SHA-256`) em segundo plano, substitui com segurança e reabre automaticamente.
+- **Análise em tempo real + Score de Saúde (`0–100`)** — monitora Disco `C:`, Memória RAM (**Top 5 processos** ao clicar), Plano de Energia (`Equilibrado`, `Alto`, `Máximo`), pendência de reinício do Windows e fatores do Score.
+- **18 módulos em grid de 2 colunas** — separados por cores consistentes em **Limpeza (9)**, **Rede (4)** e **Sistema e Disco (5)**, incluindo **Cache de Navegadores** (sem apagar logins/cookies) e **Otimização de Entrega + Miniaturas**.
+- **Gerenciador de Inicialização (`StartupApproved\Run`)** — pause ou reative aplicativos do usuário no logon com um clique, 100% reversível no Gerenciador de Tarefas do Windows.
+- **Barra de progresso + barra CMD no Console + Pular etapa** — acompanha varredura de pastas grandes (`%TEMP%`), ferramentas nativas (`DISM`, `SFC`, `defrag`) e permite pular etapas lentas sem cancelar o restante.
+- **Atualização automática pelo GitHub Releases** — verifica na inicialização (e pelo botão **Atualizações**), baixa e valida `MZ` + `SHA-256`, substitui com proteção anti-lock e rollback e reabre automaticamente.
 - **Limpeza segura do Registro (`HKCU`)** — detecta apenas entradas órfãs reais (programas removidos em `Run`, `AppCompatFlags` e `MuiCache`) e gera backup `.reg` reversível obrigatório antes de remover qualquer item.
 - **Perfis Rápidos coloridos** — *Limpeza Rápida*, *Rede*, *Completa* e *Desmarcar*, com preferências salvas automaticamente em `config.json`.
 - **Administrador por padrão** — o `.exe` possui manifesto UAC (`--uac-admin`) e o launcher `.pyw` tenta elevação automática ao abrir (com fallback seguro para Modo Padrão caso o UAC seja recusado).
@@ -54,9 +55,9 @@ Em vez de responder `S/N` às cegas em um terminal preto, você tem um painel vi
 
 ---
 
-## 🧩 Módulos disponíveis (16)
+## 🧩 Módulos disponíveis (18)
 
-### 🟢 Limpeza (7)
+### 🟢 Limpeza (9)
 | Módulo | Alvo / Comando | O que melhora | Admin |
 | :--- | :--- | :--- | :---: |
 | **Cache de Shaders NVIDIA** | `%LOCALAPPDATA%\NVIDIA\DXCache` e `GLCache` | Evita travamentos (*stuttering*) em jogos após atualizar driver e libera espaço. | Não |
@@ -66,6 +67,8 @@ Em vez de responder `S/N` às cegas em um terminal preto, você tem um painel vi
 | **Relatórios de Erro e Dumps** | `%LOCALAPPDATA%\CrashDumps` e pastas `WER` | Elimina arquivos pesados gerados por travamentos antigos de aplicativos. | Não |
 | **Cache do Windows Update** | `%SYSTEMROOT%\SoftwareDistribution\Download` | Recupera vários GB no disco `C:` e destrava atualizações pendentes (pausa e reinicia `wuauserv`). | Sim |
 | **Esvaziar Lixeira** | API nativa Windows (`SHQueryRecycleBinW` / `SHEmptyRecycleBinW`) | Devolve espaço real ao disco imediatamente com um único clique. | Não |
+| **Cache de Navegadores** | Chrome, Edge, Brave, Opera e Firefox (`Cache`, `Code Cache`, `GPUCache`, `cache2`) | Libera centenas de MB a vários GB sem apagar senhas, cookies ou histórico. | Não |
+| **Otimização de Entrega e Miniaturas** | `DeliveryOptimization\Cache` + Explorer `thumbcache_*.db` / `iconcache_*.db` | Recupera GB presos pelo Windows Update P2P e corrige miniaturas travadas. | Não |
 
 ### 🔵 Rede (4)
 | Módulo | Comando | O que melhora | Admin |

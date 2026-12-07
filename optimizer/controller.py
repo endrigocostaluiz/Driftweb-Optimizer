@@ -17,13 +17,17 @@ from . import APP_NAME, APP_VERSION
 from .config import AppConfig, ConfigStore
 from .models import OptimizationTask, ScanMetrics, SystemSnapshot, TaskCategory, TaskResult, TaskStatus
 from .registry_cleaner import RegistryCleaner
+from .startup_manager import list_startup_apps, set_startup_app_enabled
 from .system_info import (
     SystemInspector,
     format_bytes,
+    get_power_plan_info,
+    get_top_ram_processes,
     is_admin,
     query_recycle_bin,
     relaunch_as_admin,
     scan_directories,
+    set_power_plan,
 )
 from .tasks import TaskRegistry, TaskRunner
 from .updater import (
@@ -244,6 +248,7 @@ class OptimizerController:
                 "logs": list(self._logs),
                 "last_summary": self._last_summary,
                 "update": dict(self._update_state),
+                "power_plan": get_power_plan_info(),
             }
 
     # ------------------------------------------------------------------ Logging
@@ -289,6 +294,8 @@ class OptimizerController:
                         "user_temp",
                         "windows_temp",
                         "crash_reports",
+                        "browser_cache",
+                        "delivery_thumb_cache",
                         "flush_dns",
                     )
                 elif preset == "network":
@@ -793,6 +800,8 @@ class OptimizerController:
                 elif task.id == "registry_cleanup":
                     issues = RegistryCleaner().scan()
                     metrics = ScanMetrics(exists=True, total_bytes=0, file_count=len(issues))
+                elif task.id == "delivery_thumb_cache":
+                    metrics = TaskRunner.scan_delivery_thumb_cache()
                 else:
                     metrics = scan_directories(TaskRegistry.get_target_paths(task.id))
                 fresh_results[task.id] = metrics
@@ -841,6 +850,11 @@ class OptimizerController:
         self._publish("snapshot", {"snapshot": snap_payload})
 
     # ------------------------------------------------------------------ Control
+    @property
+    def is_update_busy(self) -> bool:
+        with self._lock:
+            return self._update_in_progress
+
     def skip_current_task(self) -> bool:
         with self._lock:
             if self._busy_mode != "running":
@@ -867,6 +881,35 @@ class OptimizerController:
         with self._lock:
             self.config_store.save(self.app_config)
         return relaunch_as_admin(self.entry_script)
+
+    # ------------------------------------------------------------------ Power, RAM & Startup
+    def get_power_plan(self) -> dict[str, Any]:
+        return get_power_plan_info()
+
+    def set_power_plan(self, mode: str) -> dict[str, Any]:
+        info = set_power_plan(mode)
+        if info.get("switched"):
+            self._append_log(
+                f"Plano de energia alterado para: {info.get('active_label', mode)}.",
+                level="success",
+            )
+            self._publish("power_plan", info)
+        return info
+
+    def get_startup_apps(self) -> dict[str, Any]:
+        return {"apps": list_startup_apps()}
+
+    def set_startup_enabled(self, name: str, enabled: bool) -> dict[str, Any]:
+        state_val = set_startup_app_enabled(name, enabled)
+        status_txt = "ativado" if state_val else "pausado"
+        self._append_log(
+            f"Inicialização '{name}' {status_txt} no logon do Windows.",
+            level="info",
+        )
+        return {"ok": True, "name": name, "enabled": state_val, "apps": list_startup_apps()}
+
+    def get_top_ram_processes(self, limit: int = 5) -> dict[str, Any]:
+        return {"processes": get_top_ram_processes(limit=limit)}
 
     # ------------------------------------------------------------------ Auto Update
     def _set_update_state(
@@ -1008,8 +1051,21 @@ class OptimizerController:
                 )
 
             try:
-                download_update(release, new_exe, on_progress=_on_dl_progress)
-                launch_replace_and_restart(current_exe, new_exe, os.getpid())
+                download_update(release, new_exe, on_progress=_on_dl_progress, timeout=90.0)
+                self._set_update_state(
+                    stage="downloading",
+                    version=release.version,
+                    progress=100,
+                    message="Download concluído (100%). Validando integridade...",
+                    url=release.html_url,
+                    manual=manual,
+                )
+                launch_replace_and_restart(
+                    current_exe,
+                    new_exe,
+                    os.getpid(),
+                    parent_pid=os.getppid(),
+                )
             except Exception as exc:
                 self._append_log(f"Falha ao baixar atualização automática: {exc}", level="warning")
                 self._set_update_state(
@@ -1026,11 +1082,11 @@ class OptimizerController:
                 stage="restarting",
                 version=release.version,
                 progress=100,
-                message=f"Atualização v{release.version} pronta. Reiniciando...",
+                message=f"Atualização v{release.version} validada! Reiniciando aplicativo...",
                 url=release.html_url,
                 manual=manual,
             )
-            time.sleep(0.6)
+            time.sleep(1.0)
             if self._on_restart_requested:
                 self._on_restart_requested()
         finally:

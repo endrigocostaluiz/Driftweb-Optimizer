@@ -18,6 +18,8 @@
     crash_reports: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="12" x2="12" y2="15"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>`,
     windows_update_cache: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
     recycle_bin: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
+    browser_cache: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><line x1="21.17" y1="8" x2="12" y2="8"/><line x1="3.95" y1="6.06" x2="8.54" y2="14"/><line x1="10.88" y1="21.94" x2="15.46" y2="14"/></svg>`,
+    delivery_thumb_cache: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`,
     flush_dns: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`,
     arp_cache: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>`,
     renew_ip: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>`,
@@ -48,6 +50,7 @@
     heartbeatTimer: null,
     update: null,
     updateHideTimer: null,
+    powerPlan: null,
   };
 
   const el = {
@@ -70,15 +73,19 @@
     diskPct: document.getElementById("diskPct"),
     diskText: document.getElementById("diskText"),
     diskBar: document.getElementById("diskBar"),
+    ramStatCard: document.getElementById("ramStatCard"),
     ramPct: document.getElementById("ramPct"),
     ramText: document.getElementById("ramText"),
     ramBar: document.getElementById("ramBar"),
     lastCleanText: document.getElementById("lastCleanText"),
+    powerPlanLabel: document.getElementById("powerPlanLabel"),
+    powerPills: document.getElementById("powerPills"),
     filterTabs: document.getElementById("filterTabs"),
     tabGlider: document.getElementById("tabGlider"),
     activeSummary: document.getElementById("activeSummary"),
     adminBadge: document.getElementById("adminBadge"),
     adminBadgeText: document.getElementById("adminBadgeText"),
+    btnStartupManager: document.getElementById("btnStartupManager"),
     btnCheckUpdate: document.getElementById("btnCheckUpdate"),
     btnCheckUpdateLabel: document.getElementById("btnCheckUpdateLabel"),
     btnElevate: document.getElementById("btnElevate"),
@@ -311,9 +318,24 @@
     }
   }
 
+  function renderPowerPlan(plan) {
+    if (!plan) return;
+    state.powerPlan = plan;
+    if (el.powerPlanLabel) {
+      el.powerPlanLabel.textContent = plan.active_label || plan.active_name || "--";
+    }
+    if (el.powerPills) {
+      el.powerPills.querySelectorAll(".power-pill").forEach((btn) => {
+        const mode = btn.getAttribute("data-power-mode");
+        btn.classList.toggle("is-active", mode === plan.active_mode);
+      });
+    }
+  }
+
   function renderAll() {
     renderHeaderAndBusy();
     renderTelemetry();
+    renderPowerPlan(state.powerPlan);
     renderInsight();
     renderUpdateBanner(state.update);
     renderModules();
@@ -529,30 +551,32 @@
     const adminBadge = t.requires_admin ? `<span class="badge badge--muted">Admin</span>` : "";
     return `
       <article class="module-card ${t.enabled ? "is-enabled" : ""} ${t.status_key === "running" ? "is-running" : ""} ${t.status_key === "scanning" ? "is-scanning" : ""}" data-task-id="${t.id}" data-cat="${catKey}">
-        <div class="module-icon">${ICONS[t.id] || ICONS.defrag_optimize}</div>
-        <div class="module-body">
-          <div class="module-title-row">
-            <span class="module-title">${escapeHtml(t.title)}</span>
-            <span class="badge badge--${escapeHtml(t.badge_tone)}">${escapeHtml(t.badge_text)}</span>
-            ${adminBadge}
+        <div class="module-head">
+          <div class="module-icon">${ICONS[t.id] || ICONS.defrag_optimize}</div>
+          <div class="module-title-block">
+            <div class="module-title-row">
+              <span class="module-title">${escapeHtml(t.title)}</span>
+              <span class="badge badge--${escapeHtml(t.badge_tone)}">${escapeHtml(t.badge_text)}</span>
+              ${adminBadge}
+            </div>
           </div>
-          <p class="module-desc">${escapeHtml(t.description)}</p>
-          ${
-            t.benefit
-              ? `<div class="module-benefit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg><span><span class="benefit-label">O que melhora:</span> ${escapeHtml(t.benefit)}</span></div>`
-              : ""
-          }
-          <div class="module-meta">
-            <code class="cmd-chip">${escapeHtml(t.command_hint)}</code>
-            <span class="metric-chip ${metric.cls}" data-metric-for="${t.id}">${escapeHtml(metric.text)}</span>
-          </div>
-        </div>
-        <div class="module-controls">
-          <label class="switch-wrap ${t.enabled ? "is-on" : ""}">
+          <label class="switch-wrap ${t.enabled ? "is-on" : ""}" title="${t.enabled ? "Ligado" : "Desligado"}">
             <span class="switch-state-text">${t.enabled ? "Ligado" : "Desligado"}</span>
             <input class="switch-input" type="checkbox" data-toggle-id="${t.id}" ${t.enabled ? "checked" : ""} ${busy ? "disabled" : ""} />
             <span class="switch-track"><span class="switch-thumb"></span></span>
           </label>
+        </div>
+        <p class="module-desc">${escapeHtml(t.description)}</p>
+        ${
+          t.benefit
+            ? `<div class="module-benefit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg><span><span class="benefit-label">O que melhora:</span> ${escapeHtml(t.benefit)}</span></div>`
+            : ""
+        }
+        <div class="module-footer">
+          <div class="module-meta">
+            <code class="cmd-chip" title="${escapeHtml(t.command_hint)}">${escapeHtml(t.command_hint)}</code>
+            <span class="metric-chip ${metric.cls}" data-metric-for="${t.id}">${escapeHtml(metric.text)}</span>
+          </div>
           <span class="status-pill status-pill--${t.status_key}">
             ${isSpinning ? `<span class="spinner-dot"></span>` : ""}
             <span>${escapeHtml(t.status)}</span>
@@ -820,9 +844,144 @@
     card.style.setProperty("--my", `${ev.clientY - rect.top}px`);
   });
 
+  async function openTopRamModal() {
+    showModal({
+      title: "Top 5 consumidores de RAM",
+      subtitle: "Processos ativos usando mais memória neste momento",
+      tone: "info",
+      bodyHtml: `<div class="ram-proc-list"><div class="ram-proc-row"><span class="ram-proc-name">Consultando processos...</span></div></div>`,
+      actions: [{ label: "Fechar", variant: "btn-secondary" }],
+    });
+
+    async function refreshList() {
+      try {
+        const data = await api("/api/processes/top");
+        const list = Array.isArray(data.processes) ? data.processes : [];
+        el.modalBody.innerHTML = list.length
+          ? `<div class="ram-proc-list">${list
+              .map(
+                (p) =>
+                  `<div class="ram-proc-row"><div><span class="ram-proc-name">${escapeHtml(p.name)}</span>${
+                    p.count > 1 ? `<span class="ram-proc-sub">(${p.count} processos)</span>` : ""
+                  }</div><span class="ram-proc-mem">${escapeHtml(p.fmt)}</span></div>`
+              )
+              .join("")}</div>`
+          : `<p>Nenhum processo retornado.</p>`;
+      } catch (err) {
+        el.modalBody.innerHTML = `<p>Erro ao consultar processos: ${escapeHtml(err.message)}</p>`;
+      }
+    }
+
+    el.modalActions.innerHTML = "";
+    const btnRef = document.createElement("button");
+    btnRef.type = "button";
+    btnRef.className = "btn btn-secondary";
+    btnRef.textContent = "Atualizar";
+    btnRef.addEventListener("click", refreshList);
+    const btnClose = document.createElement("button");
+    btnClose.type = "button";
+    btnClose.className = "btn btn-primary";
+    btnClose.textContent = "Fechar";
+    btnClose.addEventListener("click", closeModal);
+    el.modalActions.appendChild(btnRef);
+    el.modalActions.appendChild(btnClose);
+    await refreshList();
+  }
+
+  async function openStartupManagerModal() {
+    showModal({
+      title: "Aplicativos na Inicialização",
+      subtitle: "Ative ou pause programas do usuário sem apagá-los (HKCU\\Run)",
+      tone: "info",
+      bodyHtml: `<div class="startup-list"><div class="startup-row"><span class="startup-name">Carregando...</span></div></div>`,
+      actions: [{ label: "Fechar", variant: "btn-primary" }],
+    });
+
+    function paintStartupApps(apps) {
+      if (!apps.length) {
+        el.modalBody.innerHTML = `<p>Nenhum aplicativo configurado em HKCU\\Run para este usuário.</p>`;
+        return;
+      }
+      el.modalBody.innerHTML = `<div class="startup-list">${apps
+        .map(
+          (app) => `<div class="startup-row">
+            <div class="startup-info">
+              <div class="startup-name">${escapeHtml(app.name)}</div>
+              <div class="startup-cmd" title="${escapeHtml(app.command)}">${escapeHtml(app.command)}</div>
+            </div>
+            <label class="switch-wrap ${app.enabled ? "is-on" : ""}" title="${app.enabled ? "Ligado" : "Pausado"}">
+              <input class="switch-input" type="checkbox" data-startup-name="${escapeHtml(app.name)}" ${app.enabled ? "checked" : ""} />
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+            </label>
+          </div>`
+        )
+        .join("")}</div>`;
+
+      el.modalBody.querySelectorAll("[data-startup-name]").forEach((inp) => {
+        inp.addEventListener("change", async () => {
+          const name = inp.getAttribute("data-startup-name");
+          if (!name) return;
+          inp.disabled = true;
+          try {
+            const res = await api("/api/startup/toggle", "POST", { name, enabled: inp.checked });
+            paintStartupApps(res.apps || []);
+          } catch {
+            inp.checked = !inp.checked;
+            inp.disabled = false;
+          }
+        });
+      });
+    }
+
+    try {
+      const data = await api("/api/startup");
+      paintStartupApps(Array.isArray(data.apps) ? data.apps : []);
+    } catch (err) {
+      el.modalBody.innerHTML = `<p>Erro ao ler aplicativos de inicialização: ${escapeHtml(err.message)}</p>`;
+    }
+  }
+
   // Event Bindings
   el.btnScan.addEventListener("click", handleScanClick);
   el.btnRun.addEventListener("click", handleRunClick);
+  if (el.ramStatCard) {
+    el.ramStatCard.addEventListener("click", openTopRamModal);
+    el.ramStatCard.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        openTopRamModal();
+      }
+    });
+  }
+  if (el.btnStartupManager) {
+    el.btnStartupManager.addEventListener("click", openStartupManagerModal);
+  }
+  if (el.powerPills) {
+    el.powerPills.querySelectorAll(".power-pill").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const mode = btn.getAttribute("data-power-mode");
+        if (!mode) return;
+        el.powerPills.querySelectorAll(".power-pill").forEach((b) => { b.disabled = true; });
+        try {
+          const info = await api("/api/power", "POST", { mode });
+          renderPowerPlan(info);
+          if (info.switched === false && info.error) {
+            showModal({
+              title: "Plano de energia",
+              subtitle: "Não foi possível alterar automaticamente",
+              tone: "warn",
+              bodyHtml: `<p>${escapeHtml(info.error)}</p>`,
+              actions: [{ label: "OK", variant: "btn-secondary" }],
+            });
+          }
+        } catch (err) {
+          el.statusText.textContent = `Erro ao alterar plano: ${err.message}`;
+        } finally {
+          el.powerPills.querySelectorAll(".power-pill").forEach((b) => { b.disabled = false; });
+        }
+      });
+    });
+  }
   if (el.btnCheckUpdate) {
     el.btnCheckUpdate.addEventListener("click", () => {
       renderUpdateBanner({
@@ -1148,6 +1307,10 @@
       }
     });
 
+    es.addEventListener("power_plan", (ev) => {
+      renderPowerPlan(JSON.parse(ev.data));
+    });
+
     es.addEventListener("update_status", (ev) => {
       const upd = JSON.parse(ev.data);
       renderUpdateBanner(upd);
@@ -1156,7 +1319,7 @@
           try {
             window.close();
           } catch {}
-        }, 250);
+        }, 900);
       }
     });
 
@@ -1174,6 +1337,7 @@
     state.tasks = initial.tasks || [];
     state.activeTask = initial.active_task || null;
     state.update = initial.update || null;
+    state.powerPlan = initial.power_plan || null;
     state.snapshot = initial.snapshot || null;
     state.lastCleanAt = initial.last_clean_at || "";
     state.lastFreedFmt = initial.last_freed_fmt || "";

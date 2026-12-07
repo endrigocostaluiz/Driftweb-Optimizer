@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag da release (ex: v2.5.2)"
+        description: "Tag da release (ex: v2.6.0)"
         required: false
-        default: "v2.5.2"
+        default: "v2.6.0"
 
 permissions:
   contents: write
@@ -73,9 +73,8 @@ jobs:
             - **`SHA256SUMS.txt`** — hash SHA-256 para verificação de integridade do executável.
 
             ### Principais destaques
-            - Auto-update automático via GitHub Releases (verificação na inicialização, download validado com `MZ` + `SHA-256`, substituição segura e reabertura automática)
-            - Correção de travamentos no streaming UTF-16LE (`SFC`) e `DISM` (`/NoRestart`), barra de progresso individual por etapa, cronômetro/heartbeat e botão **Pular etapa**
-            - Análise em tempo real com progresso `%` contínuo e score de saúde `0–100`
-            - 16 módulos em **Limpeza (7)**, **Rede (4)** e **Sistema e Disco (5)** com explicação **"O que melhora"**
+            - **18 módulos** em grid compacto de 2 colunas (**Limpeza (9)**, **Rede (4)** e **Sistema e Disco (5)**), incluindo **Cache de Navegadores** e **Otimização de Entrega e Miniaturas**
+            - **Plano de Energia**, **Aplicativos na Inicialização (`HKCU\Run`)** e **Top 5 consumidores de RAM** direto no painel
+            - **Auto-update automático via GitHub Releases** (tolerante ao scan do Windows Defender com validação `MZ` + `SHA-256` e rollback)
+            - Barra estilo **CMD (`0–100%`)** ao vivo no Console + botão **Pular etapa**, proteção de `_MEIPASS` e explicação transparente dos fatores do Score de Saúde
             - Limpeza segura do Registro (`HKCU`) com backup `.reg` obrigatório antes de remover entradas órfãs
-            - Perfis Rápidos (*Limpeza Rápida*, *Rede*, *Completa*, *Desmarcar*) e console ao vivo opcional
