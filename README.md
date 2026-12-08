@@ -13,13 +13,13 @@
 
 <br /><br />
 
-<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Setup.exe">
-  <img src="assets/download-button.svg" alt="Baixar Instalador Driftweb Optimizer (.exe) — Última Versão Windows 10/11" width="440" />
+<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Portable.zip">
+  <img src="assets/download-button.svg" alt="Baixar Driftweb Optimizer (.zip) — Última Versão Portátil" width="440" />
 </a>
 
 <br />
 
-[Baixar Instalador (.exe)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Setup.exe) · [Baixar Portátil (.zip)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Portable.zip) · [Baixar `.exe` único](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe) · [Ver todas as Releases e SHA-256](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest) · [O que é](#-o-que-é-e-para-que-serve) · [Módulos (18)](#-módulos-disponíveis-18) · [Como funciona](#-arquitetura-e-como-funciona) · [Como usar](#-como-baixar-e-usar)
+[Baixar Portátil (.zip)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Portable.zip) · [Baixar Instalador (.exe)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Setup.exe) · [Baixar `.exe` único](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe) · [Ver todas as Releases e SHA-256](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest) · [O que é](#-o-que-é-e-para-que-serve) · [Módulos (18)](#-módulos-disponíveis-18) · [Como funciona](#-arquitetura-e-como-funciona) · [Como usar](#-como-baixar-e-usar)
 
 </div>
 
@@ -114,15 +114,15 @@ Driftweb Optimizer.pyw / .exe
 
 ## 🚀 Como baixar e usar
 
-### Opção 1 — Instalador Nativo Windows (Recomendado) ou Portátil
+### Opção 1 — Pacote portátil `.zip` (Recomendado) ou Instalador Windows
 
-<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Setup.exe">
-  <img src="assets/download-button.svg" alt="Baixar Instalador Driftweb Optimizer (.exe) — Última Versão Windows 10/11" width="440" />
+<a href="https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Portable.zip">
+  <img src="assets/download-button.svg" alt="Baixar Driftweb Optimizer (.zip) — Última Versão Portátil" width="440" />
 </a>
 
-1. Clique no botão acima para baixar **`Driftweb-Optimizer-Setup.exe`** *(ou escolha **`Driftweb-Optimizer-Portable.zip`** / **`Driftweb.Optimizer.exe`** / `SHA256SUMS.txt` em [Releases](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest))*.
-2. Execute o instalador para instalar em `Program Files\Driftweb Optimizer` com atalhos no Menu Iniciar e Área de Trabalho (ou extraia o `.zip` portátil).
-3. Na versão instalada, novas versões exibem o botão **Instalar Atualização** direto no aplicativo, baixam com validação `MZ` + `SHA-256` e atualizam pelo setup nativo do Windows; nas versões portáteis, o painel exibe o link direto da Release.
+1. Clique no botão acima para baixar **`Driftweb-Optimizer-Portable.zip`** *(ou escolha o instalador **`Driftweb-Optimizer-Setup.exe`**, **`Driftweb.Optimizer.exe`** / `SHA256SUMS.txt` em [Releases](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest))*.
+2. Extraia a pasta **`Driftweb Optimizer`** e abra **`Driftweb Optimizer.exe`**, aceitando o prompt do UAC para executar como Administrador *(ou execute **`Driftweb-Optimizer-Setup.exe`** caso prefira instalar em `Program Files\Driftweb Optimizer`)*.
+3. Na versão instalada, novas versões exibem o botão **Instalar Atualização** direto no aplicativo, baixam com validação `MZ` + `SHA-256` e atualizam pelo setup nativo do Windows; no portátil `.zip`, o painel exibe aviso com o link direto da Release.
 
 ### Opção 2 — Executar direto do código-fonte (Python 3.12+)
 ```powershell
