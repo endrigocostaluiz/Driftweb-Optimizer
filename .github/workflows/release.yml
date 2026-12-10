@@ -84,6 +84,74 @@ jobs:
             throw "Inno Setup falhou com codigo $LASTEXITCODE"
           }
 
+      - name: Check SignPath signing configuration
+        id: signpath_check
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+        run: |
+          $hasToken = -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN)
+          $hasOrg = -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_ORGANIZATION_ID)
+          $hasProject = -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_PROJECT_SLUG)
+          $enabled = ($hasToken -and $hasOrg -and $hasProject).ToString().ToLowerInvariant()
+          "enabled=$enabled" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Upload unsigned release bundle for SignPath
+        id: upload_unsigned
+        if: steps.signpath_check.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-release-bundle
+          path: |
+            dist/Driftweb-Optimizer-Setup.exe
+            dist/Driftweb-Optimizer-Portable.zip
+            dist/Driftweb Optimizer.exe
+
+      - name: Submit signing request to SignPath
+        if: steps.signpath_check.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'default' }}
+          github-artifact-id: ${{ steps.upload_unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist_signed
+
+      - name: Replace dist artifacts with signed outputs
+        if: steps.signpath_check.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist_signed")) {
+            throw "Diretorio dist_signed nao encontrado apos assinatura SignPath."
+          }
+          $expected = @(
+            "Driftweb-Optimizer-Setup.exe",
+            "Driftweb-Optimizer-Portable.zip",
+            "Driftweb Optimizer.exe"
+          )
+          $extractRoot = "dist_signed_extracted"
+          Get-ChildItem -Path "dist_signed" -Filter "*.zip" -File | Where-Object {
+            $_.Name -ne "Driftweb-Optimizer-Portable.zip"
+          } | ForEach-Object {
+            $targetDir = Join-Path $extractRoot $_.BaseName
+            Expand-Archive -Path $_.FullName -DestinationPath $targetDir -Force
+          }
+          $searchRoots = @("dist_signed")
+          if (Test-Path $extractRoot) {
+            $searchRoots += $extractRoot
+          }
+          foreach ($name in $expected) {
+            $match = Get-ChildItem -Path $searchRoots -Recurse -File -Filter $name | Select-Object -First 1
+            if ($match) {
+              Copy-Item -Path $match.FullName -Destination (Join-Path "dist" $name) -Force
+            }
+          }
+
       - name: Generate SHA-256 checksums
         shell: pwsh
         run: |

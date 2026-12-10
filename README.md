@@ -10,6 +10,7 @@
 [![Python 3.12](https://img.shields.io/badge/Python-3.12%20Stdlib-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Zero Dependencies](https://img.shields.io/badge/Runtime-Zero%20Depend%C3%AAncias-10B981?style=for-the-badge)](#arquitetura-e-como-funciona)
 [![Latest Release](https://img.shields.io/github/v/release/endrigocostaluiz/Driftweb-Optimizer?style=for-the-badge&color=38BDF8&label=Download%20Release)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](LICENSE)
 
 <br /><br />
 
@@ -153,3 +154,20 @@ python -m unittest discover -s tests -v
 ```
 
 Os testes cobrem persistência resiliente do `config.json`, cálculo de saúde, decodificação UTF-16LE/UTF-8/CP850, varredura e limpeza segura preservando diretórios-raiz, validações do `RegistryCleaner` (incluindo formato `.reg` UTF-16LE), autenticação HTTP do servidor local e elevação UAC inicial.
+
+---
+
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Team roles:**
+  - **Committers / Authors / Reviewers / Approvers:** `@endrigocostaluiz` (project maintainer, with GitHub 2FA enabled).
+- **Build & release process:** Official binaries are built automatically from tagged commits via GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) with published `SHA256SUMS.txt`.
+- **Privacy policy:** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it (specifically, checking the GitHub Releases API for application updates). Zero telemetry, zero analytics, and zero adware.
+
+---
+
+## 📄 Licença
+
+Este projeto é distribuído sob a [Licença MIT](LICENSE).
