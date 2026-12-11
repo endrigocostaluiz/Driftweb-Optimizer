@@ -20,7 +20,7 @@
 
 <br />
 
-[Baixar Portátil (.zip)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Portable.zip) · [Baixar Instalador (.exe)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Setup.exe) · [Baixar `.exe` único](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb.Optimizer.exe) · [Ver todas as Releases e SHA-256](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest) · [O que é](#-o-que-é-e-para-que-serve) · [Módulos (18)](#-módulos-disponíveis-18) · [Como funciona](#-arquitetura-e-como-funciona) · [Como usar](#-como-baixar-e-usar)
+[Baixar Portátil (.zip)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Portable.zip) · [Baixar Instalador (.exe)](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest/download/Driftweb-Optimizer-Setup.exe) · [Ver todas as Releases e SHA-256](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest) · [O que é](#-o-que-é-e-para-que-serve) · [Módulos (27)](#-módulos-disponíveis-27) · [Como funciona](#-arquitetura-e-como-funciona) · [Como usar](#-como-baixar-e-usar)
 
 </div>
 
@@ -37,7 +37,7 @@ O **Driftweb Optimizer** nasceu para transformar o script de linha de comando [`
 Em vez de responder `S/N` às cegas em um terminal preto, você tem um painel visual moderno que:
 1. **Analisa o PC antes de apagar qualquer coisa** — mede quanto espaço está preso em caches gráficos, temporários, dumps de erro, Windows Update, Lixeira e entradas órfãs do Registro.
 2. **Explica o ganho de cada opção** — cada módulo traz descrição curta + bloco **"O que melhora"** para que você saiba exatamente o porquê de cada limpeza ou ajuste.
-3. **Permite ligar/desligar individualmente** qualquer uma das **18 ferramentas**, ou aplicar **Perfis Rápidos** em um clique.
+3. **Permite ligar/desligar individualmente** qualquer uma das **27 ferramentas**, ou aplicar **Perfis Rápidos** em um clique.
 4. **Executa com segurança e transparência** — transmite progresso em `%` ao vivo, exibe barra estilo CMD no Console, monitora Top 5 processos de RAM, gerencia inicialização/energia e cria backup `.reg` automático antes de limpar erros do Registro.
 
 ---
@@ -45,20 +45,24 @@ Em vez de responder `S/N` às cegas em um terminal preto, você tem um painel vi
 ## ✨ Principais recursos
 
 - **Análise em tempo real + Score de Saúde (`0–100`)** — monitora Disco `C:`, Memória RAM (**Top 5 processos** ao clicar), Plano de Energia (`Equilibrado`, `Alto`, `Máximo`), pendência de reinício do Windows e fatores do Score.
-- **18 módulos em grid de 2 colunas** — separados por cores consistentes em **Limpeza (9)**, **Rede (4)** e **Sistema e Disco (5)**, incluindo **Cache de Navegadores** (sem apagar logins/cookies) e **Otimização de Entrega + Miniaturas**.
+- **27 módulos em lista por categoria** — separados por cores consistentes em **Limpeza (13)**, **Rede (4)**, **Sistema e Disco (6)** e **Desenvolvedor (4)**, incluindo **Cache de Navegadores** (sem apagar logins/cookies) e **Otimização de Entrega + Miniaturas**.
 - **Gerenciador de Inicialização (`StartupApproved\Run`)** — pause ou reative aplicativos do usuário no logon com um clique, 100% reversível no Gerenciador de Tarefas do Windows.
 - **Barra de progresso + barra CMD no Console + Pular etapa** — acompanha varredura de pastas grandes (`%TEMP%`), ferramentas nativas (`DISM`, `SFC`, `defrag`) e permite pular etapas lentas sem cancelar o restante.
 - **Atualização nativa e verificação no GitHub Releases** — verifica na inicialização (e pelo botão **Atualizações**), valida `MZ` + `SHA-256` e, na versão instalada, aplica a atualização pelo instalador nativo em 1 clique (**Instalar Atualização**).
 - **Limpeza segura do Registro (`HKCU`)** — detecta apenas entradas órfãs reais (programas removidos em `Run`, `AppCompatFlags` e `MuiCache`) e gera backup `.reg` reversível obrigatório antes de remover qualquer item.
 - **Perfis Rápidos coloridos** — *Limpeza Rápida*, *Rede*, *Completa* e *Desmarcar*, com preferências salvas automaticamente em `config.json`.
-- **Administrador por padrão** — o `.exe` possui manifesto UAC (`--uac-admin`) e o launcher `.pyw` tenta elevação automática ao abrir (com fallback seguro para Modo Padrão caso o UAC seja recusado).
+- **Administrador por padrão** — o app tenta elevação automática (UAC) ao abrir, com fallback seguro para Modo Padrão caso o UAC seja recusado.
+- **Saúde do PC** — consultas só de leitura: estado dos SSDs/HDs e tempo de inicialização do Windows.
+- **Itens opcionais** — instalação antiga, drivers, hibernação, sugestões e caches de desenvolvedor vêm desligados, ficam fora do score de saúde e do perfil *Completa*.
+- **Antes e depois** — após otimizar, compara temporários, espaço livre em `C:`, score de saúde e o tamanho de cada módulo.
+- **Pacote sem empacotador próprio** — distribui o Python embeddable oficial, cujo executável é assinado pela Python Software Foundation (o ícone e o nome exibidos no UAC são os do Python).
 - **Zero dependências externas em execução** — escrito 100% com a biblioteca padrão do Python 3.12 e renderizado via Microsoft Edge nativo do Windows em modo janela independente (`--app`).
 
 ---
 
-## 🧩 Módulos disponíveis (18)
+## 🧩 Módulos disponíveis (27)
 
-### 🟢 Limpeza (9)
+### 🟢 Limpeza (13)
 | Módulo | Alvo / Comando | O que melhora | Admin |
 | :--- | :--- | :--- | :---: |
 | **Cache de Shaders NVIDIA** | `%LOCALAPPDATA%\NVIDIA\DXCache` e `GLCache` | Evita travamentos (*stuttering*) em jogos após atualizar driver e libera espaço. | Não |
@@ -70,6 +74,10 @@ Em vez de responder `S/N` às cegas em um terminal preto, você tem um painel vi
 | **Esvaziar Lixeira** | API nativa Windows (`SHQueryRecycleBinW` / `SHEmptyRecycleBinW`) | Devolve espaço real ao disco imediatamente com um único clique. | Não |
 | **Cache de Navegadores** | Chrome, Edge, Brave, Opera e Firefox (`Cache`, `Code Cache`, `GPUCache`, `cache2`) | Libera centenas de MB a vários GB sem apagar senhas, cookies ou histórico. | Não |
 | **Otimização de Entrega e Miniaturas** | `DeliveryOptimization\Cache` + Explorer `thumbcache_*.db` / `iconcache_*.db` | Recupera GB presos pelo Windows Update P2P e corrige miniaturas travadas. | Não |
+| **Cache de Aplicativos** | Discord, Teams, Slack, Spotify, Steam, VS Code (`Cache`, `Code Cache`, `GPUCache`) | Libera espaço sem apagar logins, conversas ou músicas baixadas. | Não |
+| **Instalação Antiga do Windows** | `Windows.old` via `cleanmgr` | Libera vários GB após atualização grande *(permanente)*. | Sim |
+| **Reduzir Arquivo de Hibernação** | `powercfg /h /type reduced` | Devolve alguns GB; perde a opção *Hibernar* *(pode ser desfeito)*. | Sim |
+| **Drivers Antigos** | `pnputil /delete-driver` (sem `/force`) | Remove versões superadas; pacotes usados por dispositivo ou serviço são mantidos. | Sim |
 
 ### 🔵 Rede (4)
 | Módulo | Comando | O que melhora | Admin |
@@ -79,7 +87,7 @@ Em vez de responder `S/N` às cegas em um terminal preto, você tem um painel vi
 | **Renovar Endereço IP** | `ipconfig /release` -> `ipconfig /renew` | Restabelece conexão instável, quedas rápidas ou conflito de IP. | Sim |
 | **Resetar Catálogo Winsock** | `netsh winsock reset` | Resolve falhas profundas de conexão causadas por VPNs ou proxies antigos *(requer reinício)*. | Sim |
 
-### 🟣 Sistema e Disco (5)
+### 🟣 Sistema e Disco (6)
 | Módulo | Comando / Escopo | O que melhora | Admin |
 | :--- | :--- | :--- | :---: |
 | **Limpar Componentes Antigos (WinSxS)** | `DISM /online /cleanup-image /startcomponentcleanup` | Reduz o tamanho do Windows em `C:` sem afetar atualizações instaladas. | Sim |
@@ -87,6 +95,15 @@ Em vez de responder `S/N` às cegas em um terminal preto, você tem um painel vi
 | **Verificar Arquivos do Sistema (SFC)** | `sfc /scannow` | Previne telas azuis, travamentos e erros em recursos nativos. | Sim |
 | **Otimizar Unidades de Disco** | `defrag /C /O` | Executa TRIM automático em SSDs e desfragmentação inteligente em HDs. | Sim |
 | **Limpar Erros do Registro (Seguro)** | `HKCU` (`Run`, `AppCompat`, `MuiCache`) | Elimina buscas por programas inexistentes no login e no Explorer, com backup `.reg` automático. | Não |
+| **Desligar Sugestões e Anúncios** | `HKCU` (`ContentDeliveryManager`, `Explorer`, `AdvertisingInfo`) | Menos propaganda no Windows *(pode ser desfeito)*. | Não |
+
+### 🟠 Desenvolvedor (4)
+| Módulo | Alvo | O que melhora | Admin |
+| :--- | :--- | :--- | :---: |
+| **Cache do npm** | `%LOCALAPPDATA%\npm-cache\_cacache` | Recupera espaço de projetos Node. | Não |
+| **Cache do pip** | `%LOCALAPPDATA%\pip\cache` | Recupera espaço de projetos Python. | Não |
+| **Pacotes do NuGet** | `%USERPROFILE%\.nuget\packages` | Recupera espaço de projetos .NET. | Não |
+| **Cache do Gradle** | `%USERPROFILE%\.gradle\caches` | Recupera espaço de projetos Java/Android. | Não |
 
 ---
 
@@ -94,11 +111,16 @@ Em vez de responder `S/N` às cegas em um terminal preto, você tem um painel vi
 
 ```text
 Driftweb Optimizer.pyw / .exe
+  ├── optimizer/runtime.py    -> Detecta se roda pelo pacote distribuído
+  ├── optimizer/comparison.py -> Resumo antes/depois da otimização
+  ├── optimizer/driver_store.py -> Identifica drivers superados e não usados
+  ├── optimizer/tweaks.py     -> Ajustes reversíveis (hibernação e sugestões)
+  ├── optimizer/health.py     -> Consultas de saúde de disco e inicialização
   └── optimizer/app.py         -> Elevação UAC opcional + abre Microsoft Edge em modo --app
         ├── optimizer/server.py           -> Servidor HTTP loopback (127.0.0.1) + SSE em tempo real
         ├── optimizer/controller.py       -> Estado thread-safe, perfis, stream de progresso % e logs
         ├── optimizer/tasks.py            -> Varredura, limpeza segura e execução de comandos Windows
-        ├── optimizer/updater.py          -> Verificação e auto-atualização via GitHub Releases
+        ├── optimizer/updater.py          -> Verificação de atualizações e instalador nativo
         ├── optimizer/registry_cleaner.py -> Scanner HKCU conservador + backup .reg UTF-16LE
         ├── optimizer/system_info.py      -> Telemetria Windows (RAM, Disco, Lixeira, Pending Reboot)
         └── optimizer/web/                -> Interface Midnight Slate Liquid Glass (HTML/CSS/JS local)
@@ -121,7 +143,7 @@ Driftweb Optimizer.pyw / .exe
   <img src="assets/download-button.svg" alt="Baixar Driftweb Optimizer (.zip) — Última Versão Portátil" width="440" />
 </a>
 
-1. Clique no botão acima para baixar **`Driftweb-Optimizer-Portable.zip`** *(ou escolha o instalador **`Driftweb-Optimizer-Setup.exe`**, **`Driftweb.Optimizer.exe`** / `SHA256SUMS.txt` em [Releases](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest))*.
+1. Clique no botão acima para baixar **`Driftweb-Optimizer-Portable.zip`** *(ou escolha o instalador **`Driftweb-Optimizer-Setup.exe`** / `SHA256SUMS.txt` em [Releases](https://github.com/endrigocostaluiz/Driftweb-Optimizer/releases/latest))*.
 2. Extraia a pasta **`Driftweb Optimizer`** e abra **`Driftweb Optimizer.exe`**, aceitando o prompt do UAC para executar como Administrador *(ou execute **`Driftweb-Optimizer-Setup.exe`** caso prefira instalar em `Program Files\Driftweb Optimizer`)*.
 3. Na versão instalada, novas versões exibem o botão **Instalar Atualização** direto no aplicativo, baixam com validação `MZ` + `SHA-256` e atualizam pelo setup nativo do Windows; no portátil `.zip`, o painel exibe aviso com o link direto da Release.
 
@@ -133,17 +155,11 @@ python "Driftweb Optimizer.pyw"
 ```
 Ou dê um duplo clique em `Abrir Driftweb Optimizer.bat`.
 
-### Gerar o executável `.exe` localmente
+### Gerar o pacote portátil localmente
 ```powershell
-python -m pip install pyinstaller
-pyinstaller --noconfirm --clean --onefile --windowed --uac-admin `
-  --name "Driftweb Optimizer" `
-  --icon "assets\driftweb-optimizer.ico" `
-  --add-data "optimizer\web;optimizer\web" `
-  --add-data "assets\driftweb-optimizer.ico;assets" `
-  --add-data "assets\driftweb-optimizer.png;assets" `
-  "Driftweb Optimizer.pyw"
+powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Zip
 ```
+Baixa o Python embeddable de python.org (SHA-256 fixado no script), monta `dist_portable\Driftweb Optimizer\` e gera o `.zip` em `dist\`. O instalador é compilado em seguida com o Inno Setup (`scripts\installer.iss`).
 
 ---
 
@@ -157,9 +173,7 @@ Os testes cobrem persistência resiliente do `config.json`, cálculo de saúde, 
 
 ---
 
-## Code Signing Policy
-
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+## Build & Privacy
 
 - **Team roles:**
   - **Committers / Authors / Reviewers / Approvers:** `@endrigocostaluiz` (project maintainer, with GitHub 2FA enabled).

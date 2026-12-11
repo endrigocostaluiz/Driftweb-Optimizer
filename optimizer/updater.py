@@ -1,4 +1,4 @@
-"""Automatic GitHub Releases checker and safe Windows self-updater."""
+"""GitHub Releases checker and native installer updater."""
 
 from __future__ import annotations
 
@@ -9,14 +9,12 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
-import tempfile
 from typing import Any, Callable
 import urllib.error
 import urllib.request
 
 from . import APP_NAME, APP_VERSION, GITHUB_REPO
-from .system_info import strip_pyinstaller_env
+from .runtime import packaged_root
 
 
 @dataclass(frozen=True)
@@ -311,20 +309,14 @@ def download_update(
 
 
 def is_installed_app() -> bool:
-    """True when running from a native Windows installation (unins*.exe next to executable)."""
-    if not (bool(getattr(sys, "frozen", False)) and sys.platform == "win32"):
+    """True when running from a native Windows installation (unins*.exe in the app root)."""
+    root = packaged_root()
+    if root is None:
         return False
     try:
-        return any(Path(sys.executable).resolve().parent.glob("unins*.exe"))
+        return any(root.glob("unins*.exe"))
     except OSError:
         return False
-
-
-def can_self_update() -> bool:
-    """True only when running as a --onefile compiled Windows .exe (not --onedir portable)."""
-    if not (bool(getattr(sys, "frozen", False)) and sys.platform == "win32"):
-        return False
-    return not (Path(sys.executable).resolve().parent / "_internal").is_dir()
 
 
 def download_installer_update(
@@ -367,139 +359,5 @@ def launch_installer_update(installer_exe: Path, silent: bool = True) -> None:
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        env=strip_pyinstaller_env(),
         creationflags=flags,
     )
-
-
-def _ps_quote(value: Path | str) -> str:
-    return "'" + str(value).replace("'", "''") + "'"
-
-
-def build_updater_ps1(
-    current_exe: Path,
-    new_exe: Path,
-    current_pid: int,
-    parent_pid: int | None = None,
-) -> str:
-    """Build PowerShell script to swap executable atomically after parent exits and relaunch."""
-    target_lit = _ps_quote(current_exe)
-    new_lit = _ps_quote(new_exe)
-    backup_lit = _ps_quote(current_exe.with_name(f"{current_exe.name}.bak"))
-    log_lit = _ps_quote(Path(tempfile.gettempdir()) / "driftweb-update-last.log")
-    ppid = int(parent_pid) if (parent_pid and int(parent_pid) > 0 and int(parent_pid) != int(current_pid)) else 0
-    return (
-        "$ErrorActionPreference = 'Continue'\n"
-        f"$childPid = {int(current_pid)}\n"
-        f"$parentPid = {ppid}\n"
-        f"$targetExe = {target_lit}\n"
-        f"$newExe = {new_lit}\n"
-        f"$backupExe = {backup_lit}\n"
-        f"$logFile = {log_lit}\n"
-        "function Write-UpdLog([string]$msg) {\n"
-        "    try { Add-Content -LiteralPath $logFile -Value \"$(Get-Date -Format 's') $msg\" -Encoding UTF8 } catch {}\n"
-        "}\n"
-        "$deadline = (Get-Date).AddSeconds(25)\n"
-        "while ((Get-Date) -lt $deadline) {\n"
-        "    $cAlive = Get-Process -Id $childPid -ErrorAction SilentlyContinue\n"
-        "    $pAlive = ($parentPid -gt 0) -and (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)\n"
-        "    if (-not $cAlive -and -not $pAlive) { break }\n"
-        "    Start-Sleep -Milliseconds 250\n"
-        "}\n"
-        "$validNew = $false\n"
-        "try {\n"
-        "    if (Test-Path -LiteralPath $newExe) {\n"
-        "        $info = Get-Item -LiteralPath $newExe -ErrorAction Stop\n"
-        "        if ($info.Length -gt 100000) {\n"
-        "            $fs = [System.IO.File]::OpenRead($newExe)\n"
-        "            try {\n"
-        "                $b0 = $fs.ReadByte(); $b1 = $fs.ReadByte()\n"
-        "                if ($b0 -eq 0x4D -and $b1 -eq 0x5A) { $validNew = $true }\n"
-        "            } finally { $fs.Dispose() }\n"
-        "        }\n"
-        "    }\n"
-        "} catch { Write-UpdLog \"Validation failed: $_\" }\n"
-        "if (-not $validNew) {\n"
-        "    Write-UpdLog 'Aborting swap: downloaded update missing or invalid PE header.'\n"
-        "    Remove-Item -LiteralPath $newExe -Force -ErrorAction SilentlyContinue\n"
-        "    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\n"
-        "    exit 1\n"
-        "}\n"
-        "$swapped = $false\n"
-        "for ($i = 0; $i -lt 30; $i++) {\n"
-        "    try {\n"
-        "        if (Test-Path -LiteralPath $targetExe) {\n"
-        "            Move-Item -LiteralPath $targetExe -Destination $backupExe -Force -ErrorAction Stop\n"
-        "        }\n"
-        "        Move-Item -LiteralPath $newExe -Destination $targetExe -Force -ErrorAction Stop\n"
-        "        $swapped = $true\n"
-        "        break\n"
-        "    } catch {\n"
-        "        Write-UpdLog \"Swap retry $i failed: $_\"\n"
-        "        if ((Test-Path -LiteralPath $backupExe) -and (-not (Test-Path -LiteralPath $targetExe))) {\n"
-        "            try { Move-Item -LiteralPath $backupExe -Destination $targetExe -Force -ErrorAction SilentlyContinue } catch {}\n"
-        "        }\n"
-        "        Start-Sleep -Milliseconds 500\n"
-        "    }\n"
-        "}\n"
-        "if ($swapped) {\n"
-        "    Remove-Item -LiteralPath $backupExe -Force -ErrorAction SilentlyContinue\n"
-        "} else {\n"
-        "    Write-UpdLog 'Swap exhausted all retries; keeping existing binary.'\n"
-        "    if ((Test-Path -LiteralPath $backupExe) -and (-not (Test-Path -LiteralPath $targetExe))) {\n"
-        "        try { Move-Item -LiteralPath $backupExe -Destination $targetExe -Force -ErrorAction SilentlyContinue } catch {}\n"
-        "    }\n"
-        "}\n"
-        "if (Test-Path -LiteralPath $targetExe) {\n"
-        "    Get-ChildItem Env:_PYI_* -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue\n"
-        "    Remove-Item Env:_MEIPASS2 -ErrorAction SilentlyContinue\n"
-        "    for ($j = 0; $j -lt 8; $j++) {\n"
-        "        try {\n"
-        "            Start-Process -FilePath $targetExe -ArgumentList '--skip-update' -ErrorAction Stop\n"
-        "            break\n"
-        "        } catch {\n"
-        "            Write-UpdLog \"Launch retry $j failed: $_\"\n"
-        "            Start-Sleep -Milliseconds 500\n"
-        "        }\n"
-        "    }\n"
-        "}\n"
-        "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\n"
-    )
-
-
-def launch_replace_and_restart(
-    current_exe: Path,
-    new_exe: Path,
-    current_pid: int,
-    parent_pid: int | None = None,
-) -> Path:
-    """Write detached PowerShell swapper in %TEMP% and start it hidden."""
-    ps_path = Path(tempfile.gettempdir()) / f"driftweb-update-{int(current_pid)}.ps1"
-    ps_path.write_text(
-        build_updater_ps1(current_exe, new_exe, current_pid, parent_pid=parent_pid),
-        encoding="utf-8-sig",
-    )
-
-    flags = (
-        getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    )
-    subprocess.Popen(
-        [
-            "powershell.exe",
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-WindowStyle",
-            "Hidden",
-            "-File",
-            str(ps_path),
-        ],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=strip_pyinstaller_env(),
-        creationflags=flags,
-    )
-    return ps_path

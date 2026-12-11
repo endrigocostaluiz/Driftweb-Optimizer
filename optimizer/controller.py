@@ -4,20 +4,21 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime
-import os
 from pathlib import Path
 import queue
 import re
-import sys
 import tempfile
 import threading
 import time
 from typing import Any, Callable
 
 from . import APP_NAME, APP_VERSION
+from .comparison import build_comparison
 from .config import AppConfig, ConfigStore
+from .health import get_boot_report, get_disk_health
 from .models import OptimizationTask, ScanMetrics, SystemSnapshot, TaskCategory, TaskResult, TaskStatus
 from .registry_cleaner import RegistryCleaner
+from .runtime import packaged_root
 from .startup_manager import list_startup_apps, set_startup_app_enabled
 from .system_info import (
     SystemInspector,
@@ -30,16 +31,14 @@ from .system_info import (
     scan_directories,
     set_power_plan,
 )
-from .tasks import TaskRegistry, TaskRunner
+from .tasks import TaskRegistry, TaskRunner, measure_special
+from .tweaks import can_revert
 from .updater import (
     ReleaseInfo,
-    can_self_update,
     check_for_update,
     download_installer_update,
-    download_update,
     is_installed_app,
     launch_installer_update,
-    launch_replace_and_restart,
 )
 
 _CLI_PERCENT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
@@ -101,6 +100,9 @@ class OptimizerController:
         self.tasks: list[OptimizationTask] = TaskRegistry.get_tasks()
         self.task_map: dict[str, OptimizationTask] = {t.id: t for t in self.tasks}
         self.defaults: dict[str, bool] = {t.id: t.default_enabled for t in self.tasks}
+        self._untotaled: frozenset[str] = frozenset(
+            {"registry_cleanup"} | {t.id for t in self.tasks if t.opt_in}
+        )
         self.config_store = config_store or ConfigStore()
         self.app_config: AppConfig = self.config_store.load(self.defaults)
         self.entry_script = entry_script or (
@@ -143,6 +145,7 @@ class OptimizerController:
         self._snapshot: SystemSnapshot = SystemInspector.build_snapshot()
         self._logs: list[dict[str, str]] = []
         self._last_summary: dict[str, Any] | None = None
+        self._last_comparison: dict[str, Any] | None = None
 
         self._subscribers_lock = threading.Lock()
         self._subscribers: set[queue.Queue[tuple[str, dict[str, Any]]]] = set()
@@ -185,8 +188,10 @@ class OptimizerController:
     def _serialize_scan(self, task_id: str, metrics: ScanMetrics | None) -> dict[str, Any] | None:
         if metrics is None:
             return None
+        task = self.task_map.get(task_id)
         return {
             "task_id": task_id,
+            "can_revert": bool(task and task.revertible and can_revert(task_id)),
             "exists": metrics.exists,
             "total_bytes": metrics.total_bytes,
             "total_fmt": format_bytes(metrics.total_bytes),
@@ -226,6 +231,8 @@ class OptimizerController:
                         "is_analyzable": t.is_analyzable,
                         "requires_reboot": t.requires_reboot,
                         "is_disruptive": t.is_disruptive,
+                        "opt_in": t.opt_in,
+                        "revertible": t.revertible,
                         "enabled": bool(self.app_config.toggles.get(t.id, t.default_enabled)),
                         "status": self._task_statuses.get(t.id, TaskStatus.IDLE).value,
                         "status_key": self._task_statuses.get(t.id, TaskStatus.IDLE).name.lower(),
@@ -256,6 +263,7 @@ class OptimizerController:
                 "tasks": tasks_payload,
                 "logs": list(self._logs),
                 "last_summary": self._last_summary,
+                "last_comparison": self._last_comparison,
                 "update": dict(self._update_state),
                 "power_plan": get_power_plan_info(),
             }
@@ -298,6 +306,7 @@ class OptimizerController:
             for task in self.tasks:
                 if preset == "quick":
                     val = task.id in (
+                        "app_cache",
                         "nvidia_cache",
                         "directx_cache",
                         "user_temp",
@@ -310,7 +319,7 @@ class OptimizerController:
                 elif preset == "network":
                     val = task.category == TaskCategory.REDE
                 elif preset == "full":
-                    val = True
+                    val = not task.opt_in
                 elif preset == "none":
                     val = False
                 else:
@@ -396,11 +405,12 @@ class OptimizerController:
             title = current_scan_ctx["title"]
             fmt = format_bytes(total_bytes)
             msg = f"Analisando [{idx}/{total}]: {title} ({file_count} arqs • {fmt})..."
-            running_bytes = total_bytes + sum(
-                b for tid, b in completed_bytes_map.items() if tid != task_id and tid != "registry_cleanup"
+            counted = task_id not in self._untotaled
+            running_bytes = (total_bytes if counted else 0) + sum(
+                b for tid, b in completed_bytes_map.items() if tid != task_id and tid not in self._untotaled
             )
-            running_files = file_count + sum(
-                c for tid, c in completed_files_map.items() if tid != task_id and tid != "registry_cleanup"
+            running_files = (file_count if counted else 0) + sum(
+                c for tid, c in completed_files_map.items() if tid != task_id and tid not in self._untotaled
             )
             base = 10.0 + ((idx - 1) / max(1, total)) * 85.0
             slice_w = 85.0 / max(1, total)
@@ -487,10 +497,10 @@ class OptimizerController:
                 return
 
             total_bytes = sum(
-                m.total_bytes for tid, m in results.items() if tid != "registry_cleanup"
+                m.total_bytes for tid, m in results.items() if tid not in self._untotaled
             )
             total_files = sum(
-                m.file_count for tid, m in results.items() if tid != "registry_cleanup"
+                m.file_count for tid, m in results.items() if tid not in self._untotaled
             )
             snap = SystemInspector.build_snapshot(
                 reclaimable_bytes=total_bytes,
@@ -750,6 +760,29 @@ class OptimizerController:
             }
 
             with self._lock:
+                self._status_message = "Medindo o resultado..."
+                self._active_task_id = None
+            self._publish("status", {"status_message": "Medindo o resultado..."})
+
+            comparison: dict[str, Any] | None = None
+            try:
+                after_metrics, after_snap = self._refresh_scan_after_run(results)
+                if baseline:
+                    comparison = build_comparison(
+                        selected,
+                        results,
+                        baseline["metrics"],
+                        after_metrics,
+                        disk_free_before=baseline["disk_free"],
+                        disk_free_after=max(0, after_snap.disk_total - after_snap.disk_used),
+                        health_before=baseline["health"],
+                        health_after=after_snap.health_score,
+                    )
+            except Exception as exc:  # the app must always return to idle
+                self._append_log(f"Aviso: não foi possível medir o resultado: {exc}", level="warning")
+
+            with self._lock:
+                self._last_comparison = comparison
                 self.app_config.last_clean_at = datetime.now().strftime("%d/%m %H:%M")
                 self.app_config.last_freed_bytes = freed_total
                 self.config_store.save(self.app_config)
@@ -775,11 +808,15 @@ class OptimizerController:
                     "last_freed_bytes": freed_total,
                     "last_freed_fmt": format_bytes(freed_total),
                     "summary": summary_payload,
+                    "comparison": comparison,
                 },
             )
 
-            # Refresh reclaimable metrics quietly in background right after cleanup
-            self._refresh_scan_after_run(results)
+        try:
+            baseline = self._capture_baseline(selected)
+        except Exception as exc:  # a failed measurement must never block the run
+            baseline = None
+            self._append_log(f"Aviso: não foi possível medir o estado inicial: {exc}", level="warning")
 
         with self._lock:
             expected_counts = {
@@ -801,22 +838,63 @@ class OptimizerController:
             expected_counts=expected_counts,
         )
 
-    def _refresh_scan_after_run(self, results: list[TaskResult] | None = None) -> None:
+    def _measure_task(
+        self, task: OptimizationTask, cancel_event: threading.Event | None = None
+    ) -> ScanMetrics:
+        special = measure_special(task.id)
+        if special is not None:
+            return special
+        if task.id == "recycle_bin":
+            return query_recycle_bin()
+        if task.id == "registry_cleanup":
+            issues = RegistryCleaner().scan()
+            return ScanMetrics(exists=True, total_bytes=0, file_count=len(issues))
+        if task.id == "delivery_thumb_cache":
+            return TaskRunner.scan_delivery_thumb_cache()
+        paths = TaskRegistry.get_target_paths(task.id)
+        if cancel_event is None:
+            return scan_directories(paths)
+        return scan_directories(paths, cancel_event=cancel_event)
+
+    def _capture_baseline(self, selected: list[OptimizationTask]) -> dict[str, Any]:
+        """Measure the selected modules right before running them."""
+        msg = "Medindo o estado atual antes de otimizar..."
+        with self._lock:
+            self._status_message = msg
+            has_scan = self._has_session_scan
+            score = self._snapshot.health_score
+        self._publish("status", {"status_message": msg})
+
+        metrics: dict[str, ScanMetrics] = {}
+        for task in selected:
+            if self._cancel_event.is_set():
+                break
+            if task.is_analyzable:
+                metrics[task.id] = self._measure_task(task, self._cancel_event)
+
+        sized = [m for tid, m in metrics.items() if tid not in self._untotaled]
+        snap = SystemInspector.build_snapshot(
+            reclaimable_bytes=sum(m.total_bytes for m in sized),
+            reclaimable_files=sum(m.file_count for m in sized),
+        )
+        with self._lock:
+            self._scan_results.update(metrics)
+        return {
+            "metrics": metrics,
+            "disk_free": max(0, snap.disk_total - snap.disk_used),
+            "health": score if has_scan else snap.health_score,
+        }
+
+    def _refresh_scan_after_run(
+        self, results: list[TaskResult] | None = None
+    ) -> tuple[dict[str, ScanMetrics], SystemSnapshot]:
         cleaned_ok_ids = {
             r.task_id for r in (results or []) if r.status == TaskStatus.DONE
         }
         fresh_results: dict[str, ScanMetrics] = {}
         for task in self.tasks:
             if task.is_analyzable:
-                if task.id == "recycle_bin":
-                    metrics = query_recycle_bin()
-                elif task.id == "registry_cleanup":
-                    issues = RegistryCleaner().scan()
-                    metrics = ScanMetrics(exists=True, total_bytes=0, file_count=len(issues))
-                elif task.id == "delivery_thumb_cache":
-                    metrics = TaskRunner.scan_delivery_thumb_cache()
-                else:
-                    metrics = scan_directories(TaskRegistry.get_target_paths(task.id))
+                metrics = self._measure_task(task)
                 fresh_results[task.id] = metrics
                 with self._lock:
                     self._scan_results[task.id] = metrics
@@ -833,22 +911,22 @@ class OptimizerController:
         reclaimable_bytes = sum(
             m.total_bytes
             for tid, m in fresh_results.items()
-            if tid != "registry_cleanup" and tid not in cleaned_ok_ids
+            if tid not in self._untotaled and tid not in cleaned_ok_ids
         )
         reclaimable_files = sum(
             m.file_count
             for tid, m in fresh_results.items()
-            if tid != "registry_cleanup" and tid not in cleaned_ok_ids
+            if tid not in self._untotaled and tid not in cleaned_ok_ids
         )
         in_use_bytes = sum(
             m.total_bytes
             for tid, m in fresh_results.items()
-            if tid != "registry_cleanup" and tid in cleaned_ok_ids
+            if tid not in self._untotaled and tid in cleaned_ok_ids
         )
         in_use_files = sum(
             m.file_count
             for tid, m in fresh_results.items()
-            if tid != "registry_cleanup" and tid in cleaned_ok_ids
+            if tid not in self._untotaled and tid in cleaned_ok_ids
         )
         snap = SystemInspector.build_snapshot(
             reclaimable_bytes=reclaimable_bytes,
@@ -861,6 +939,7 @@ class OptimizerController:
             self._has_session_scan = True
             snap_payload = self._serialize_snapshot(snap)
         self._publish("snapshot", {"snapshot": snap_payload})
+        return fresh_results, snap
 
     # ------------------------------------------------------------------ Control
     @property
@@ -895,6 +974,58 @@ class OptimizerController:
             self.config_store.save(self.app_config)
         return relaunch_as_admin(self.entry_script)
 
+    def revert_task(self, task_id: str) -> dict[str, Any]:
+        """Undo a reversible adjustment and untick it so the next run keeps it undone."""
+        task = self.task_map.get(task_id)
+        if task is None or not task.revertible:
+            raise KeyError(f"Unknown revertible task_id: {task_id}")
+        if task.requires_admin and not self.is_admin:
+            return {"ok": False, "reason": "requires_admin"}
+        with self._lock:
+            if self._busy_mode != "idle":
+                return {"ok": False, "reason": "busy"}
+            self._busy_mode = "reverting"
+        try:
+            ok = self.runner.revert_task(task_id, lambda line: self._append_log(line))
+            metrics = self._measure_task(task)
+        except OSError as exc:
+            self._append_log(f"Falha ao desfazer {task.title}: {exc}", level="error")
+            return {"ok": False, "reason": "failed"}
+        finally:
+            with self._lock:
+                self._busy_mode = "idle"
+        if not ok:
+            self._append_log(f"Falha ao desfazer: {task.title}", level="error")
+            return {"ok": False, "reason": "failed"}
+
+        with self._lock:
+            self._scan_results[task_id] = metrics
+            self._task_statuses[task_id] = TaskStatus.READY
+            self._task_details[task_id] = ""
+            self.app_config.toggles[task_id] = False
+            self.config_store.save(self.app_config)
+            toggles = dict(self.app_config.toggles)
+        self._append_log(f"Desfeito: {task.title}", level="success")
+        self._publish("toggles", {"toggles": toggles})
+        self._publish(
+            "task_scan",
+            {
+                "task_id": task_id,
+                "status": TaskStatus.READY.value,
+                "status_key": TaskStatus.READY.name.lower(),
+                "scan": self._serialize_scan(task_id, metrics),
+                "detail": "",
+            },
+        )
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ Health reports
+    def get_disk_health(self) -> dict[str, Any]:
+        return get_disk_health()
+
+    def get_boot_report(self) -> dict[str, Any]:
+        return get_boot_report()
+
     # ------------------------------------------------------------------ Power, RAM & Startup
     def get_power_plan(self) -> dict[str, Any]:
         return get_power_plan_info()
@@ -928,11 +1059,7 @@ class OptimizerController:
     def _get_install_mode(self) -> str:
         if is_installed_app():
             return "installed"
-        if bool(getattr(sys, "frozen", False)) and sys.platform == "win32":
-            if (Path(sys.executable).resolve().parent / "_internal").is_dir():
-                return "portable_dir"
-            return "standalone_exe"
-        return "source"
+        return "portable" if packaged_root() else "source"
 
     def _set_update_state(
         self,
@@ -959,26 +1086,26 @@ class OptimizerController:
         if broadcast:
             self._publish("update_status", payload)
 
-    def start_update_check(self, auto_apply: bool = True) -> None:
+    def start_update_check(self) -> None:
         with self._lock:
             if self._update_check_started:
                 return
             self._update_check_started = True
-        self.check_updates_now(auto_apply=auto_apply, manual=False)
+        self.check_updates_now(manual=False)
 
-    def check_updates_now(self, auto_apply: bool = True, manual: bool = True) -> bool:
+    def check_updates_now(self, manual: bool = True) -> bool:
         with self._lock:
             if self._update_in_progress:
                 return False
             self._update_in_progress = True
         threading.Thread(
             target=self._update_worker,
-            args=(auto_apply, manual),
+            args=(manual,),
             daemon=True,
         ).start()
         return True
 
-    def _update_worker(self, auto_apply: bool, manual: bool) -> None:
+    def _update_worker(self, manual: bool) -> None:
         try:
             self._set_update_state(
                 stage="checking",
@@ -1016,110 +1143,15 @@ class OptimizerController:
 
             can_install_now = is_installed_app() and bool(release.installer_download_url)
 
-            if not (auto_apply and can_self_update()):
-                self._set_update_state(
-                    stage="available",
-                    version=release.version,
-                    progress=0,
-                    message=f"Nova versão v{release.version} disponível no GitHub!",
-                    url=release.html_url,
-                    manual=manual,
-                    can_install=can_install_now,
-                )
-                return
-
-            with self._lock:
-                mode = self._busy_mode
-            if mode == "running":
-                self._set_update_state(
-                    stage="available",
-                    version=release.version,
-                    progress=0,
-                    message=f"Nova versão v{release.version} disponível (finalize a otimização para atualizar).",
-                    url=release.html_url,
-                    manual=manual,
-                    can_install=can_install_now,
-                )
-                return
-
-            if mode == "scanning":
-                self.cancel()
-                deadline = time.monotonic() + 3.0
-                while time.monotonic() < deadline:
-                    with self._lock:
-                        if self._busy_mode == "idle":
-                            break
-                    time.sleep(0.1)
-
-            current_exe = Path(sys.executable)
-            new_exe = current_exe.with_name(f"{current_exe.name}.new")
-            last_pct = -1
-
             self._set_update_state(
-                stage="downloading",
+                stage="available",
                 version=release.version,
                 progress=0,
-                message=f"Baixando atualização v{release.version}...",
+                message=f"Nova versão v{release.version} disponível no GitHub!",
                 url=release.html_url,
                 manual=manual,
+                can_install=can_install_now,
             )
-
-            def _on_dl_progress(downloaded: int, total: int) -> None:
-                nonlocal last_pct
-                if total <= 0:
-                    return
-                pct = max(0, min(100, int((downloaded * 100) / total)))
-                if pct == last_pct or (pct - last_pct < 3 and pct < 100):
-                    return
-                last_pct = pct
-                self._set_update_state(
-                    stage="downloading",
-                    version=release.version,
-                    progress=pct,
-                    message=f"Baixando Driftweb Optimizer v{release.version}... {pct}%",
-                    url=release.html_url,
-                    manual=manual,
-                )
-
-            try:
-                download_update(release, new_exe, on_progress=_on_dl_progress, timeout=90.0)
-                self._set_update_state(
-                    stage="downloading",
-                    version=release.version,
-                    progress=100,
-                    message="Download concluído (100%). Validando integridade...",
-                    url=release.html_url,
-                    manual=manual,
-                )
-                launch_replace_and_restart(
-                    current_exe,
-                    new_exe,
-                    os.getpid(),
-                    parent_pid=os.getppid(),
-                )
-            except Exception as exc:
-                self._append_log(f"Falha ao baixar atualização automática: {exc}", level="warning")
-                self._set_update_state(
-                    stage="available",
-                    version=release.version,
-                    progress=0,
-                    message=f"Nova versão v{release.version} disponível para download manual.",
-                    url=release.html_url,
-                    manual=manual,
-                )
-                return
-
-            self._set_update_state(
-                stage="restarting",
-                version=release.version,
-                progress=100,
-                message=f"Atualização v{release.version} validada! Reiniciando aplicativo...",
-                url=release.html_url,
-                manual=manual,
-            )
-            time.sleep(1.0)
-            if self._on_restart_requested:
-                self._on_restart_requested()
         finally:
             with self._lock:
                 self._update_in_progress = False

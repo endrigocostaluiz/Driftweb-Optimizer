@@ -11,7 +11,10 @@ import tempfile
 import threading
 import time
 from typing import Callable
+import winreg
 
+from . import tweaks
+from .driver_store import list_obsolete_drivers, measure_obsolete_drivers
 from .models import OptimizationTask, ScanMetrics, TaskCategory, TaskResult, TaskStatus
 from .registry_cleaner import RegistryCleaner
 from .system_info import (
@@ -73,6 +76,88 @@ def _get_system_root() -> Path:
     return Path(os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows")
 
 
+def _chromium_cache_dirs(profile_dir: Path) -> list[Path]:
+    """Cache folders of one Chromium/Electron profile; cookies and logins stay untouched."""
+    targets: list[Path] = []
+    cache_data = profile_dir / "Cache" / "Cache_Data"
+    if cache_data.is_dir():
+        targets.append(cache_data)
+    elif (profile_dir / "Cache").is_dir():
+        targets.append(profile_dir / "Cache")
+    for extra in ("Code Cache", "GPUCache"):
+        if (profile_dir / extra).is_dir():
+            targets.append(profile_dir / extra)
+    return targets
+
+
+def _get_app_cache_dirs() -> list[Path]:
+    """Caches of everyday desktop apps (chat, music, game launchers, editors)."""
+    local = _get_local_app_data()
+    roaming = _get_roaming_app_data()
+    teams_web = local / "Packages" / "MSTeams_8wekyb3d8bbwe" / "LocalCache" / "Microsoft" / "MSTeams" / "EBWebView"
+    steam_web = local / "Steam" / "htmlcache"
+    profiles = [
+        roaming / "discord",
+        roaming / "discordptb",
+        roaming / "discordcanary",
+        roaming / "Slack",
+        roaming / "Code",
+        roaming / "Microsoft" / "Teams",
+        teams_web / "Default",
+        teams_web / "WV2Profile_tfw",
+        local / "Spotify" / "Browser",
+        steam_web,
+        steam_web / "Default",
+    ]
+    targets: list[Path] = []
+    for profile in profiles:
+        targets.extend(_chromium_cache_dirs(profile))
+    if (roaming / "Code" / "CachedData").is_dir():
+        targets.append(roaming / "Code" / "CachedData")
+    return targets
+
+
+def _get_windows_old_dirs() -> list[Path]:
+    return [Path(os.environ.get("SystemDrive", "C:") + "\\") / "Windows.old"]
+
+
+def _get_npm_cache_dirs() -> list[Path]:
+    return [
+        _get_local_app_data() / "npm-cache" / "_cacache",
+        _get_roaming_app_data() / "npm-cache" / "_cacache",
+    ]
+
+
+def _get_pip_cache_dirs() -> list[Path]:
+    return [_get_local_app_data() / "pip" / "cache"]
+
+
+def _get_nuget_cache_dirs() -> list[Path]:
+    local = _get_local_app_data()
+    return [
+        Path.home() / ".nuget" / "packages",
+        local / "NuGet" / "v3-cache",
+        local / "NuGet" / "plugins-cache",
+    ]
+
+
+def _get_gradle_cache_dirs() -> list[Path]:
+    return [Path.home() / ".gradle" / "caches"]
+
+
+_SPECIAL_MEASURES: dict[str, Callable[[], ScanMetrics]] = {
+    "reduce_hibernation": tweaks.measure_hibernation,
+    "windows_suggestions": tweaks.measure_suggestions,
+    "old_drivers": measure_obsolete_drivers,
+}
+
+
+def measure_special(task_id: str) -> ScanMetrics | None:
+    """Measurement for modules that are not a plain set of folders."""
+    measure = _SPECIAL_MEASURES.get(task_id)
+    return measure() if measure else None
+
+
 def _get_browser_cache_dirs(
     local_app_data: Path | None = None,
     roaming_app_data: Path | None = None,
@@ -95,14 +180,7 @@ def _get_browser_cache_dirs(
     def _collect_chromium_profile(profile_dir: Path) -> None:
         if "driftweboptimizer" in str(profile_dir).lower():
             return
-        cache_data = profile_dir / "Cache" / "Cache_Data"
-        if cache_data.is_dir():
-            targets.append(cache_data)
-        elif (profile_dir / "Cache").is_dir():
-            targets.append(profile_dir / "Cache")
-        for extra in ("Code Cache", "GPUCache"):
-            if (profile_dir / extra).is_dir():
-                targets.append(profile_dir / extra)
+        targets.extend(_chromium_cache_dirs(profile_dir))
 
     for root in chromium_roots:
         if not root.exists() or not root.is_dir():
@@ -267,12 +345,12 @@ def _get_windows_update_cache_dirs() -> list[Path]:
 
 
 class TaskRegistry:
-    """Provides all 15 optimization & cleanup modules and their target paths."""
+    """Provides all optimization & cleanup modules and their target paths."""
 
     @staticmethod
     def get_tasks() -> list[OptimizationTask]:
         return [
-            # ---------------- Limpeza (7) ----------------
+            # ---------------- Limpeza ----------------
             OptimizationTask(
                 id="nvidia_cache",
                 title="Cache de Shaders NVIDIA",
@@ -390,6 +468,65 @@ class TaskRegistry:
                 badge_text="Seguro",
                 badge_tone="accent",
                 is_analyzable=True,
+            ),
+            OptimizationTask(
+                id="app_cache",
+                title="Cache de Aplicativos",
+                description="Limpa o cache de Discord, Teams, Slack, Spotify, Steam e VS Code. Feche esses programas para limpar mais.",
+                benefit="Libera espaço sem apagar logins, conversas ou músicas baixadas.",
+                command_hint="Pastas Cache / Code Cache / GPUCache dos aplicativos",
+                category=TaskCategory.LIMPEZA,
+                default_enabled=True,
+                requires_admin=False,
+                badge_text="Seguro",
+                badge_tone="accent",
+                is_analyzable=True,
+            ),
+            OptimizationTask(
+                id="windows_old",
+                title="Instalação Antiga do Windows",
+                description="Remove a pasta Windows.old usando a Limpeza de Disco do próprio Windows, que mostra a janela de progresso dela. Depois disso não é possível voltar à versão anterior.",
+                benefit="Costuma liberar vários GB deixados por uma atualização grande.",
+                command_hint="cleanmgr (Instalações anteriores do Windows)",
+                category=TaskCategory.LIMPEZA,
+                default_enabled=False,
+                requires_admin=True,
+                badge_text="Permanente",
+                badge_tone="warning",
+                is_analyzable=True,
+                is_disruptive=True,
+                opt_in=True,
+            ),
+            OptimizationTask(
+                id="reduce_hibernation",
+                title="Reduzir Arquivo de Hibernação",
+                description="Encolhe o hiberfil.sys. A Inicialização Rápida continua; a opção Hibernar do menu deixa de funcionar. Pode ser desfeito.",
+                benefit="Devolve alguns GB no disco C:, conforme a quantidade de RAM.",
+                command_hint="powercfg /h /type reduced",
+                category=TaskCategory.LIMPEZA,
+                default_enabled=False,
+                requires_admin=True,
+                badge_text="Sem “Hibernar”",
+                badge_tone="warning",
+                is_analyzable=True,
+                is_disruptive=True,
+                opt_in=True,
+                revertible=True,
+            ),
+            OptimizationTask(
+                id="old_drivers",
+                title="Drivers Antigos",
+                description="Remove versões de drivers que já têm uma mais nova instalada. O Windows recusa a remoção do que estiver em uso, mas você perde a opção de reverter para a versão anterior.",
+                benefit="Recupera espaço ocupado por versões velhas, principalmente de vídeo.",
+                command_hint="pnputil /delete-driver oemNN.inf",
+                category=TaskCategory.LIMPEZA,
+                default_enabled=False,
+                requires_admin=True,
+                badge_text="Risco médio",
+                badge_tone="warning",
+                is_analyzable=True,
+                is_disruptive=True,
+                opt_in=True,
             ),
             # ---------------- Rede (4) ----------------
             OptimizationTask(
@@ -518,6 +655,78 @@ class TaskRegistry:
                 is_analyzable=True,
                 is_disruptive=True,
             ),
+            OptimizationTask(
+                id="windows_suggestions",
+                title="Desligar Sugestões e Anúncios",
+                description="Desativa sugestões do Iniciar, dicas, propaganda nas Configurações e no Explorador e o ID de anúncios, só para o seu usuário. Pode ser desfeito.",
+                benefit="Menos propaganda no Windows. Não altera o desempenho.",
+                command_hint="HKCU (ContentDeliveryManager, Explorer, AdvertisingInfo)",
+                category=TaskCategory.SISTEMA,
+                default_enabled=False,
+                requires_admin=False,
+                badge_text="Reversível",
+                badge_tone="accent",
+                is_analyzable=True,
+                opt_in=True,
+                revertible=True,
+            ),
+            # ---------------- Desenvolvedor (4) ----------------
+            OptimizationTask(
+                id="npm_cache",
+                title="Cache do npm",
+                description="Apaga pacotes baixados pelo npm. O próximo npm install baixa o que precisar de novo.",
+                benefit="Recupera espaço acumulado por projetos Node.",
+                command_hint=r"%LOCALAPPDATA%\npm-cache\_cacache",
+                category=TaskCategory.DESENVOLVEDOR,
+                default_enabled=False,
+                requires_admin=False,
+                badge_text="Baixa de novo",
+                badge_tone="info",
+                is_analyzable=True,
+                opt_in=True,
+            ),
+            OptimizationTask(
+                id="pip_cache",
+                title="Cache do pip",
+                description="Apaga pacotes e wheels guardados pelo pip. Ambientes já criados continuam funcionando.",
+                benefit="Recupera espaço acumulado por projetos Python.",
+                command_hint=r"%LOCALAPPDATA%\pip\cache",
+                category=TaskCategory.DESENVOLVEDOR,
+                default_enabled=False,
+                requires_admin=False,
+                badge_text="Baixa de novo",
+                badge_tone="info",
+                is_analyzable=True,
+                opt_in=True,
+            ),
+            OptimizationTask(
+                id="nuget_cache",
+                title="Pacotes do NuGet",
+                description="Apaga os pacotes .NET baixados. Feche o Visual Studio antes; os projetos precisam restaurar no próximo build.",
+                benefit="Recupera espaço acumulado por projetos .NET.",
+                command_hint=r"%USERPROFILE%\.nuget\packages",
+                category=TaskCategory.DESENVOLVEDOR,
+                default_enabled=False,
+                requires_admin=False,
+                badge_text="Feche a IDE",
+                badge_tone="warning",
+                is_analyzable=True,
+                opt_in=True,
+            ),
+            OptimizationTask(
+                id="gradle_cache",
+                title="Cache do Gradle",
+                description="Apaga dependências e artefatos guardados pelo Gradle. Feche o Android Studio antes; o próximo build será bem mais lento.",
+                benefit="Recupera espaço acumulado por projetos Java e Android.",
+                command_hint=r"%USERPROFILE%\.gradle\caches",
+                category=TaskCategory.DESENVOLVEDOR,
+                default_enabled=False,
+                requires_admin=False,
+                badge_text="Feche a IDE",
+                badge_tone="warning",
+                is_analyzable=True,
+                opt_in=True,
+            ),
         ]
 
     @staticmethod
@@ -531,6 +740,12 @@ class TaskRegistry:
             "windows_update_cache": _get_windows_update_cache_dirs,
             "browser_cache": _get_browser_cache_dirs,
             "delivery_thumb_cache": _get_delivery_opt_dirs,
+            "app_cache": _get_app_cache_dirs,
+            "windows_old": _get_windows_old_dirs,
+            "npm_cache": _get_npm_cache_dirs,
+            "pip_cache": _get_pip_cache_dirs,
+            "nuget_cache": _get_nuget_cache_dirs,
+            "gradle_cache": _get_gradle_cache_dirs,
         }
         factory = mapping.get(task_id)
         return factory() if factory else []
@@ -633,6 +848,7 @@ _HEAVY_SERVICING_TASKS = frozenset(
 _SERVICING_TASK_IDS = frozenset(
     ("dism_component_cleanup", "dism_restore", "sfc_scan")
 )
+_CLEANUP_RECOMMENDED_KEY = "component store cleanup recommended"
 _PENDING_REBOOT_MARKERS = (
     "reparo de sistema pendente",
     "system repair pending",
@@ -647,6 +863,15 @@ _FAST_CMD_TIMEOUTS: dict[str, float] = {
     "arp_cache": 30.0,
     "winsock_reset": 30.0,
 }
+
+
+def is_component_cleanup_needed(lines: list[str]) -> bool:
+    """Read DISM /English /AnalyzeComponentStore output; True when unsure."""
+    for line in lines:
+        key, _, value = line.lower().partition(":")
+        if _CLEANUP_RECOMMENDED_KEY in key:
+            return value.strip() != "no"
+    return True
 
 
 def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
@@ -872,7 +1097,10 @@ class TaskRunner:
                 analyzable_idx += 1
                 if on_task_scan_start:
                     on_task_scan_start(task, analyzable_idx, analyzable_total)
-                if task.id == "recycle_bin":
+                special = measure_special(task.id)
+                if special is not None:
+                    metrics = special
+                elif task.id == "recycle_bin":
                     metrics = query_recycle_bin()
                 elif task.id == "registry_cleanup":
                     issues = RegistryCleaner().scan(cancel_event=cancel_event)
@@ -1043,6 +1271,24 @@ class TaskRunner:
         if task.id == "recycle_bin":
             return self._run_recycle_bin(task, on_log, on_task_progress=on_task_progress)
 
+        if task.id == "windows_old":
+            return self._run_windows_old(task, cancel_event, on_log, skip_event=skip_event)
+
+        if task.id == "old_drivers":
+            return self._run_old_drivers(
+                task,
+                cancel_event,
+                on_log,
+                skip_event=skip_event,
+                on_task_progress=on_task_progress,
+            )
+
+        if task.id == "reduce_hibernation":
+            return self._run_reduce_hibernation(task, on_log)
+
+        if task.id == "windows_suggestions":
+            return self._run_windows_suggestions(task, on_log)
+
         if task.id == "registry_cleanup":
             return self._run_registry_cleanup(
                 task,
@@ -1122,6 +1368,23 @@ class TaskRunner:
             return TaskResult(task_id=task.id, status=TaskStatus.ERROR, message=msg, return_code=-1)
 
         pending_reboot = has_pending_reboot() if task.id in _SERVICING_TASK_IDS else False
+
+        if task.id == "dism_component_cleanup" and not pending_reboot:
+            needed = self._analyze_component_store(cancel_event, on_log, skip_event)
+            skipped = skip_event is not None and skip_event.is_set()
+            if cancel_event.is_set() or skipped:
+                return TaskResult(
+                    task_id=task.id,
+                    status=TaskStatus.CANCELLED,
+                    message="Execução cancelada pelo usuário."
+                    if cancel_event.is_set()
+                    else "Etapa pulada pelo usuário.",
+                )
+            if not needed:
+                msg = "Nada a limpar: o Windows informa que o WinSxS já está em dia."
+                on_log(msg)
+                return TaskResult(task_id=task.id, status=TaskStatus.DONE, message=msg)
+
         on_log(f"Executando: {' '.join(cmd)}")
         if pending_reboot:
             on_log(
@@ -1205,6 +1468,194 @@ class TaskRunner:
             message=f"Finalizado com código {rc}. Verifique o log.",
             return_code=rc,
         )
+
+    def _run_tool(
+        self,
+        cmd: list[str],
+        on_log: LogCallback,
+        cancel_event: threading.Event | None = None,
+        skip_event: threading.Event | None = None,
+        timeout_seconds: float = 120.0,
+    ) -> int:
+        on_log(f"Executando: {' '.join(cmd)}")
+        rc = run_command_streaming(
+            cmd,
+            cancel_event=cancel_event,
+            on_log=on_log,
+            on_proc_started=self._set_active_proc,
+            skip_event=skip_event,
+            timeout_seconds=timeout_seconds,
+        )
+        self._set_active_proc(None)
+        return rc
+
+    def revert_task(self, task_id: str, on_log: LogCallback) -> bool:
+        return tweaks.revert(task_id, lambda cmd: self._run_tool(cmd, on_log))
+
+    @staticmethod
+    def _interrupted(
+        task: OptimizationTask,
+        cancel_event: threading.Event,
+        skip_event: threading.Event | None,
+        **totals: int,
+    ) -> TaskResult | None:
+        if cancel_event.is_set():
+            message = "Execução cancelada pelo usuário."
+        elif skip_event is not None and skip_event.is_set():
+            message = "Etapa pulada pelo usuário."
+        else:
+            return None
+        return TaskResult(task_id=task.id, status=TaskStatus.CANCELLED, message=message, **totals)
+
+    def _run_windows_old(
+        self,
+        task: OptimizationTask,
+        cancel_event: threading.Event,
+        on_log: LogCallback,
+        skip_event: threading.Event | None = None,
+    ) -> TaskResult:
+        target = _get_windows_old_dirs()[0]
+        if not target.is_dir():
+            msg = "Nada a limpar: não há instalação antiga do Windows."
+            on_log(msg)
+            return TaskResult(task_id=task.id, status=TaskStatus.DONE, message=msg)
+
+        before = scan_directories([target], cancel_event=cancel_event).total_bytes
+        subkey = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Previous Installations"
+        flag = "StateFlags0777"
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, subkey, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.SetValueEx(key, flag, 0, winreg.REG_DWORD, 2)
+        except OSError as exc:
+            msg = f"Não foi possível preparar a Limpeza de Disco: {exc}"
+            on_log(msg)
+            return TaskResult(task_id=task.id, status=TaskStatus.ERROR, message=msg, return_code=-1)
+
+        on_log("Aviso: o Windows pode levar vários minutos para remover a instalação antiga.")
+        try:
+            rc = self._run_tool(
+                ["cleanmgr", "/sagerun:777"],
+                on_log,
+                cancel_event=cancel_event,
+                skip_event=skip_event,
+                timeout_seconds=3600.0,
+            )
+        finally:
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, subkey, 0, winreg.KEY_SET_VALUE) as key:
+                    winreg.DeleteValue(key, flag)
+            except OSError:
+                pass
+
+        remaining = scan_directories([target]).total_bytes if target.is_dir() else 0
+        freed = max(0, before - remaining)
+        stopped = self._interrupted(task, cancel_event, skip_event, freed_bytes=freed)
+        if stopped:
+            return stopped
+        if target.is_dir() and freed == 0:
+            msg = (
+                "O Windows não removeu a pasta. Use Configurações > Sistema > "
+                "Armazenamento > Arquivos temporários."
+            )
+            on_log(msg)
+            return TaskResult(task_id=task.id, status=TaskStatus.ERROR, message=msg, return_code=rc)
+        msg = f"Liberados {format_bytes(freed)} da instalação antiga."
+        on_log(msg)
+        return TaskResult(task_id=task.id, status=TaskStatus.DONE, message=msg, freed_bytes=freed)
+
+    def _run_old_drivers(
+        self,
+        task: OptimizationTask,
+        cancel_event: threading.Event,
+        on_log: LogCallback,
+        skip_event: threading.Event | None = None,
+        on_task_progress: Callable[[float], None] | None = None,
+    ) -> TaskResult:
+        found = list_obsolete_drivers()
+        if not found:
+            msg = "Nenhum driver antigo encontrado."
+            on_log(msg)
+            return TaskResult(task_id=task.id, status=TaskStatus.DONE, message=msg)
+
+        freed = removed = kept = 0
+        for index, (package, size) in enumerate(found, start=1):
+            if cancel_event.is_set() or (skip_event is not None and skip_event.is_set()):
+                break
+            on_log(f"Removendo {package.original} ({package.published})")
+            # No /force and no /uninstall: Windows refuses packages a device still uses.
+            rc = self._run_tool(["pnputil", "/delete-driver", package.published], on_log)
+            if rc == 0:
+                removed += 1
+                freed += size
+            else:
+                kept += 1
+            if on_task_progress is not None:
+                on_task_progress(round(index / len(found) * 100.0, 1))
+
+        totals = {"freed_bytes": freed, "deleted_files": removed, "skipped_files": kept}
+        stopped = self._interrupted(task, cancel_event, skip_event, **totals)
+        if stopped:
+            return stopped
+        msg = f"{removed} drivers antigos removidos, {format_bytes(freed)} ({kept} mantidos pelo Windows)."
+        on_log(msg)
+        status = TaskStatus.DONE if removed else TaskStatus.ERROR
+        return TaskResult(task_id=task.id, status=status, message=msg, **totals)
+
+    def _run_reduce_hibernation(self, task: OptimizationTask, on_log: LogCallback) -> TaskResult:
+        enabled, reduced, before = tweaks.read_hibernation()
+        if not enabled or reduced:
+            msg = (
+                "Arquivo de hibernação já está reduzido."
+                if enabled
+                else "Nada a fazer: a hibernação está desligada neste PC."
+            )
+            on_log(msg)
+            return TaskResult(task_id=task.id, status=TaskStatus.DONE, message=msg)
+
+        if not tweaks.reduce_hibernation(lambda cmd: self._run_tool(cmd, on_log)):
+            msg = "O Windows não permitiu reduzir o arquivo de hibernação."
+            on_log(msg)
+            return TaskResult(task_id=task.id, status=TaskStatus.ERROR, message=msg, return_code=-1)
+
+        freed = max(0, before - tweaks.read_hibernation()[2])
+        msg = f"Arquivo de hibernação reduzido, {format_bytes(freed)} liberados."
+        on_log(msg)
+        return TaskResult(task_id=task.id, status=TaskStatus.DONE, message=msg, freed_bytes=freed)
+
+    def _run_windows_suggestions(self, task: OptimizationTask, on_log: LogCallback) -> TaskResult:
+        try:
+            changed = tweaks.disable_suggestions()
+        except OSError as exc:
+            msg = f"Falha ao ajustar o registro: {exc}"
+            on_log(msg)
+            return TaskResult(task_id=task.id, status=TaskStatus.ERROR, message=msg, return_code=-1)
+        msg = (
+            f"{changed} sugestões desligadas. Vale após sair e entrar no Windows."
+            if changed
+            else "Sugestões e anúncios já estavam desligados."
+        )
+        on_log(msg)
+        return TaskResult(task_id=task.id, status=TaskStatus.DONE, message=msg)
+
+    def _analyze_component_store(
+        self,
+        cancel_event: threading.Event,
+        on_log: LogCallback,
+        skip_event: threading.Event | None = None,
+    ) -> bool:
+        """Quick read-only check that can spare the much slower cleanup."""
+        on_log("Verificando se há componentes antigos para limpar...")
+        lines: list[str] = []
+        rc = run_command_streaming(
+            ["DISM", "/English", "/online", "/cleanup-image", "/analyzecomponentstore", "/NoRestart"],
+            cancel_event=cancel_event,
+            on_log=lines.append,  # kept out of the console so its % does not drive the progress bar
+            on_proc_started=self._set_active_proc,
+            skip_event=skip_event,
+            idle_timeout_seconds=300.0,
+        )
+        self._set_active_proc(None)
+        return rc != 0 or is_component_cleanup_needed(lines)
 
     def _clean_task_dirs(
         self,

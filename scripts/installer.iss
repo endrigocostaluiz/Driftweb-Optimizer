@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "2.7.0"
+  #define MyAppVersion "2.8.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist_portable\Driftweb Optimizer"
@@ -26,13 +26,13 @@ PrivilegesRequiredOverridesAllowed=commandline
 OutputDir={#OutputDir}
 OutputBaseFilename=Driftweb-Optimizer-Setup
 SetupIconFile=..\assets\driftweb-optimizer.ico
-UninstallDisplayIcon={app}\Driftweb Optimizer.exe
+UninstallDisplayIcon={app}\app\assets\driftweb-optimizer.ico
 UninstallDisplayName=Driftweb Optimizer
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
-CloseApplicationsFilter=*.exe
+CloseApplicationsFilter=*.exe,*.dll,*.pyd
 RestartApplications=no
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany=Driftweb
@@ -47,13 +47,24 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+[InstallDelete]
+; Leftovers from the PyInstaller layout used up to 2.7.0, and stale modules from older builds
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\runtime"
+
+[UninstallDelete]
+; Includes the __pycache__ folders created at run time
+Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\runtime"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Driftweb Optimizer"; Filename: "{app}\Driftweb Optimizer.exe"
-Name: "{autodesktop}\Driftweb Optimizer"; Filename: "{app}\Driftweb Optimizer.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Driftweb Optimizer"; Filename: "{app}\Driftweb Optimizer.exe"; IconFilename: "{app}\app\assets\driftweb-optimizer.ico"
+Name: "{autodesktop}\Driftweb Optimizer"; Filename: "{app}\Driftweb Optimizer.exe"; IconFilename: "{app}\app\assets\driftweb-optimizer.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Driftweb Optimizer.exe"; Description: "{cm:LaunchProgram,Driftweb Optimizer}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\Driftweb Optimizer.exe"; Parameters: "--skip-update"; Flags: nowait skipifnotsilent
+Filename: "{app}\Driftweb Optimizer.exe"; Parameters: """{app}\app\Driftweb Optimizer.pyw"" --skip-update"; Flags: nowait skipifnotsilent

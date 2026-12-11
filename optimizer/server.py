@@ -8,20 +8,14 @@ import json
 from pathlib import Path
 import queue
 import secrets
-import sys
 import threading
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from .controller import OptimizerController
 
-_MEIPASS = getattr(sys, "_MEIPASS", None)
-if _MEIPASS:
-    WEB_DIR = Path(_MEIPASS) / "optimizer" / "web"
-    ASSETS_DIR = Path(_MEIPASS) / "assets"
-else:
-    WEB_DIR = Path(__file__).resolve().parent / "web"
-    ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+WEB_DIR = Path(__file__).resolve().parent / "web"
+ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 
 
 class _OptimizerHTTPServer(ThreadingHTTPServer):
@@ -148,6 +142,14 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, self.server_owner.controller.get_power_plan())
             return
 
+        if path == "/api/health/disks":
+            self._send_json(HTTPStatus.OK, self.server_owner.controller.get_disk_health())
+            return
+
+        if path == "/api/health/boot":
+            self._send_json(HTTPStatus.OK, self.server_owner.controller.get_boot_report())
+            return
+
         if path == "/api/processes/top":
             self._send_json(HTTPStatus.OK, self.server_owner.controller.get_top_ram_processes(5))
             return
@@ -195,6 +197,15 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, res)
             return
 
+        if path == "/api/revert":
+            body = self._read_json_body()
+            try:
+                res = ctrl.revert_task(str(body.get("task_id", "")))
+                self._send_json(HTTPStatus.OK, res)
+            except KeyError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
         if path == "/api/cancel":
             cancelled = ctrl.cancel()
             self._send_json(HTTPStatus.OK, {"cancelled": cancelled})
@@ -206,7 +217,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/update/check":
-            started = ctrl.check_updates_now(auto_apply=False, manual=True)
+            started = ctrl.check_updates_now(manual=True)
             self._send_json(HTTPStatus.OK, {"started": started})
             return
 

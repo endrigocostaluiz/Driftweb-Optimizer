@@ -15,33 +15,13 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any, Callable, Mapping
+from typing import Any, Callable
 import winreg
 
 from .models import ScanMetrics, SystemSnapshot
+from .runtime import packaged_root
 
 FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
-_PYINSTALLER_ENV_KEYS = frozenset(
-    {
-        "_PYI_APPLICATION_HOME_DIR",
-        "_PYI_ARCHIVE_FILE",
-        "_PYI_PARENT_PROCESS_LEVEL",
-        "_PYI_SPLASH_IPC",
-        "_MEIPASS2",
-    }
-)
-
-
-def strip_pyinstaller_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Return an env dict without PyInstaller onefile state so child processes start clean."""
-    source = os.environ if env is None else env
-    return {
-        k: v
-        for k, v in source.items()
-        if not k.startswith("_PYI_") and k not in _PYINSTALLER_ENV_KEYS
-    }
-
-
 class _MemoryStatusEx(ctypes.Structure):
     _fields_ = [
         ("dwLength", wintypes.DWORD),
@@ -80,36 +60,21 @@ def is_admin() -> bool:
 
 def relaunch_as_admin(script_path: Path, extra_args: str = "") -> bool:
     """Prompt UAC elevation to relaunch the GUI entry point as Administrator."""
-    saved_pyi: dict[str, str] = {}
     try:
         exe = Path(sys.executable).resolve()
         suffix = f" {extra_args.strip()}" if extra_args.strip() else ""
-        if getattr(sys, "frozen", False):
-            target_exe = str(exe)
-            params = extra_args.strip()
-            work_dir = str(exe.parent)
-        else:
-            pythonw = exe.with_name("pythonw.exe")
-            target_exe = str(pythonw if pythonw.exists() else exe)
-            params = f'"{script_path}"{suffix}'
-            work_dir = str(script_path.parent)
-        for key in list(os.environ.keys()):
-            if key.startswith("_PYI_") or key in _PYINSTALLER_ENV_KEYS:
-                saved_pyi[key] = os.environ.pop(key)
+        pythonw = exe.with_name("pythonw.exe")
         rc = ctypes.windll.shell32.ShellExecuteW(
             None,
             "runas",
-            target_exe,
-            params,
-            work_dir,
+            str(pythonw if pythonw.exists() else exe),
+            f'"{script_path}"{suffix}',
+            str(script_path.parent),
             1,
         )
         return rc > 32
     except (AttributeError, OSError):
         return False
-    finally:
-        for key, value in saved_pyi.items():
-            os.environ[key] = value
 
 
 def get_ram_info() -> tuple[int, int, float]:
@@ -207,20 +172,16 @@ def is_reparse_point(path: Path) -> bool:
 
 
 def is_protected_runtime_path(path: Path) -> bool:
-    """Protect active PyInstaller _MEIPASS runtime directory and active updater scripts."""
-    name_lower = path.name.lower()
-    if name_lower.startswith("driftweb-update-") and name_lower.endswith(".ps1"):
-        return True
-
-    meipass = getattr(sys, "_MEIPASS", None)
-    if not meipass:
+    """Protect the app's own files, e.g. a portable copy extracted inside %TEMP%."""
+    root = packaged_root()
+    if root is None:
         return False
     try:
         target_norm = os.path.normcase(os.path.abspath(str(path)))
-        mei_norm = os.path.normcase(os.path.abspath(str(meipass)))
+        root_norm = os.path.normcase(os.path.abspath(str(root)))
     except OSError:
         return False
-    return target_norm == mei_norm or target_norm.startswith(mei_norm + os.sep)
+    return target_norm == root_norm or target_norm.startswith(root_norm + os.sep)
 
 
 def scan_directories(
@@ -232,6 +193,7 @@ def scan_directories(
     metrics = ScanMetrics()
     stack: list[Path] = []
     last_emit = time.monotonic()
+    protected = packaged_root() is not None
 
     for base in paths:
         try:
@@ -250,18 +212,18 @@ def scan_directories(
                 for entry in entries:
                     if cancel_event and cancel_event.is_set():
                         break
-                    entry_path = Path(entry.path)
                     try:
+                        # The directory listing already carries attributes and size on Windows.
+                        stat = entry.stat(follow_symlinks=False)
                         if (
                             entry.is_symlink()
-                            or is_reparse_point(entry_path)
-                            or is_protected_runtime_path(entry_path)
+                            or getattr(stat, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT
+                            or (protected and is_protected_runtime_path(Path(entry.path)))
                         ):
                             continue
                         if entry.is_dir(follow_symlinks=False):
-                            stack.append(entry_path)
+                            stack.append(Path(entry.path))
                         elif entry.is_file(follow_symlinks=False):
-                            stat = entry.stat(follow_symlinks=False)
                             metrics.total_bytes += int(stat.st_size)
                             metrics.file_count += 1
                             if on_progress is not None:

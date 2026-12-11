@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#121A2C" />
+  <meta name="theme-color" content="#1E2A44" />
   <meta name="opt-token" content="__OPT_TOKEN__" />
   <title>Driftweb Optimizer</title>
   <link rel="icon" href="/favicon.ico" sizes="any" />
@@ -11,14 +11,6 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <!-- Animated Liquid Aurora Mesh -->
-  <div class="aurora-stage" aria-hidden="true">
-    <div class="aurora-orb aurora-orb--emerald"></div>
-    <div class="aurora-orb aurora-orb--cyan"></div>
-    <div class="aurora-orb aurora-orb--violet"></div>
-    <div class="aurora-noise"></div>
-  </div>
-
   <div class="app-shell">
     <!-- Left Glass Sidebar -->
     <aside class="sidebar glass-panel">
@@ -31,7 +23,7 @@
         <div class="brand-text">
           <div class="brand-title-row">
             <h1>Driftweb Optimizer</h1>
-            <span class="version-pill" id="appVersion">v2.7.0</span>
+            <span class="version-pill" id="appVersion">v2.8.0</span>
           </div>
           <p>Otimização inteligente do Windows</p>
         </div>
@@ -39,7 +31,6 @@
 
       <!-- Hero Health Gauge -->
       <section class="gauge-card" id="gaugeCard">
-        <div class="gauge-halo" aria-hidden="true"></div>
         <div class="gauge-wrap">
           <svg class="gauge-svg" viewBox="0 0 160 160" aria-hidden="true">
             <defs>
@@ -115,7 +106,26 @@
             <span>Última Otimização</span>
             <span class="stat-value-xs" id="lastCleanText">Ainda não executada</span>
           </div>
+          <button class="btn-comparison" id="btnComparison" type="button" hidden>Ver antes e depois ›</button>
         </div>
+      </div>
+
+      <div class="tools-block">
+        <div class="section-eyebrow">FERRAMENTAS DO WINDOWS</div>
+
+        <button class="tool-row" id="btnStartupManager" type="button" title="Gerenciar programas que abrem junto com o Windows">
+          <span class="tool-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2v10" />
+              <path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
+            </svg>
+          </span>
+          <span class="tool-text">
+            <span class="tool-title">Inicialização do Windows</span>
+            <span class="tool-sub" id="startupSummary">Programas que abrem com o PC</span>
+          </span>
+          <span class="tool-chevron" aria-hidden="true">›</span>
+        </button>
 
         <div class="stat-card stat-card--compact power-card" id="powerCard">
           <div class="stat-head">
@@ -129,42 +139,6 @@
           </div>
         </div>
       </div>
-
-      <!-- Quick Presets with Semantic Colors & Icons -->
-      <div class="presets-block">
-        <div class="section-eyebrow">PERFIS RÁPIDOS</div>
-        <div class="presets-grid">
-          <button class="preset-chip preset-chip--emerald" data-preset="quick" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
-            </svg>
-            <span>Limpeza Rápida</span>
-          </button>
-          <button class="preset-chip preset-chip--cyan" data-preset="network" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M5 12.55a11 11 0 0 1 14.08 0" />
-              <path d="M1.42 9a16 16 0 0 1 21.16 0" />
-              <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
-              <line x1="12" y1="20" x2="12.01" y2="20" />
-            </svg>
-            <span>Rede</span>
-          </button>
-          <button class="preset-chip preset-chip--violet" data-preset="full" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-              <path d="m9 12 2 2 4-4" />
-            </svg>
-            <span>Completa</span>
-          </button>
-          <button class="preset-chip preset-chip--rose" data-preset="none" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="9" />
-              <path d="m15 9-6 6M9 9l6 6" />
-            </svg>
-            <span>Desmarcar</span>
-          </button>
-        </div>
-      </div>
     </aside>
 
     <!-- Main Glass Workspace -->
@@ -173,32 +147,30 @@
         <nav class="filter-tabs glass-pill" id="filterTabs" role="tablist" aria-label="Categorias de otimização">
           <div class="tab-glider" id="tabGlider" aria-hidden="true"></div>
           <button class="tab-pill is-active" data-filter="ALL" data-cat="all" type="button">
-            Todas <span class="tab-count" id="countAll">18</span>
+            Todas <span class="tab-count" id="countAll">27</span>
           </button>
           <button class="tab-pill" data-filter="Limpeza" data-cat="limpeza" type="button">
-            Limpeza <span class="tab-count" id="countLimpeza">9</span>
+            Limpeza <span class="tab-count" id="countLimpeza">13</span>
           </button>
           <button class="tab-pill" data-filter="Rede" data-cat="rede" type="button">
             Rede <span class="tab-count" id="countRede">4</span>
           </button>
           <button class="tab-pill" data-filter="Sistema e Disco" data-cat="sistema" type="button">
-            Sistema e Disco <span class="tab-count" id="countSistema">5</span>
+            Sistema e Disco <span class="tab-count" id="countSistema">6</span>
+          </button>
+          <button class="tab-pill" data-filter="Desenvolvedor" data-cat="dev" type="button">
+            Desenvolvedor <span class="tab-count" id="countDev">4</span>
+          </button>
+          <button class="tab-pill" data-filter="Saúde do PC" data-cat="saude" type="button">
+            Saúde do PC <span class="tab-count" id="countSaude">2</span>
           </button>
         </nav>
 
         <div class="topbar-right">
-          <span class="active-summary" id="activeSummary">0 de 18 ativadas</span>
           <div class="admin-pill" id="adminBadge">
             <span class="dot"></span>
             <span id="adminBadgeText">Modo Padrão</span>
           </div>
-          <button class="btn btn-update" id="btnStartupManager" type="button" title="Gerenciar aplicativos que iniciam com o Windows">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 2v10" />
-              <path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
-            </svg>
-            <span>Inicialização</span>
-          </button>
           <button class="btn btn-update" id="btnCheckUpdate" type="button" title="Verificar atualizações no GitHub">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
@@ -216,6 +188,43 @@
           </button>
         </div>
       </header>
+
+      <!-- Quick selection, next to the list it changes -->
+      <div class="select-bar">
+        <span class="select-label">Marcar:</span>
+        <div class="presets-grid">
+          <button class="preset-chip preset-chip--emerald" data-preset="quick" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
+            </svg>
+            <span>Limpeza Rápida</span>
+          </button>
+          <button class="preset-chip preset-chip--cyan" data-preset="network" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+              <path d="M1.42 9a16 16 0 0 1 21.16 0" />
+              <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+              <line x1="12" y1="20" x2="12.01" y2="20" />
+            </svg>
+            <span>Rede</span>
+          </button>
+          <button class="preset-chip preset-chip--violet" data-preset="full" type="button" title="Marca tudo, menos os itens opcionais (instalação antiga, drivers, hibernação, sugestões e caches de desenvolvedor)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <path d="m9 12 2 2 4-4" />
+            </svg>
+            <span>Completa</span>
+          </button>
+          <button class="preset-chip preset-chip--rose" data-preset="none" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9" />
+              <path d="m15 9-6 6M9 9l6 6" />
+            </svg>
+            <span>Desmarcar</span>
+          </button>
+        </div>
+        <span class="active-summary" id="activeSummary">0 de 27 ligadas</span>
+      </div>
 
       <!-- Auto-Update Banner -->
       <div class="update-banner" id="updateBanner" hidden>
@@ -246,7 +255,7 @@
 
       <!-- Floating Liquid Glass Bottom Dock -->
       <footer class="footer-dock glass-panel">
-        <div class="progress-row">
+        <div class="progress-row" id="progressRow" hidden>
           <div class="progress-rail">
             <div class="progress-fill" id="globalProgress"></div>
           </div>
@@ -257,21 +266,24 @@
             <span class="status-pulse" id="statusPulse"></span>
             <span class="status-text" id="statusText">Pronto.</span>
           </div>
-          <button class="btn-console" id="btnToggleConsole" type="button">
+          <div class="footer-actions">
+            <span class="task-elapsed" id="taskElapsed" hidden></span>
+            <button class="btn-mini btn-mini--warn" id="btnSkipTask" type="button" hidden>Pular etapa</button>
+            <button class="btn-console" id="btnToggleConsole" type="button">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="4 17 10 11 4 5" />
               <line x1="12" y1="19" x2="20" y2="19" />
             </svg>
             <span>Console</span>
             <span class="console-badge" id="consoleCount">0</span>
-          </button>
+            </button>
+          </div>
         </div>
 
         <div class="console-drawer" id="consoleDrawer" hidden>
           <div class="console-toolbar">
             <span>SAÍDA EM TEMPO REAL</span>
             <div class="console-actions">
-              <button class="btn-mini btn-mini--warn" id="btnSkipTask" type="button" hidden>Pular etapa</button>
               <button class="btn-mini" id="btnCopyLog" type="button">Copiar</button>
               <button class="btn-mini" id="btnClearLog" type="button">Limpar</button>
             </div>

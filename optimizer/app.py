@@ -11,7 +11,7 @@ import webbrowser
 
 from .controller import OptimizerController
 from .server import OptimizerServer
-from .system_info import is_admin, relaunch_as_admin, strip_pyinstaller_env
+from .system_info import is_admin, relaunch_as_admin
 
 
 def find_app_browser() -> tuple[str | None, str]:
@@ -97,7 +97,7 @@ def run_app() -> None:
     server_ref.append(server)
     server.start()
     if "--skip-update" not in sys.argv[1:]:
-        controller.start_update_check(auto_apply=False)
+        controller.start_update_check()
 
     browser_exe, _kind = find_app_browser()
     if browser_exe:
@@ -115,7 +115,6 @@ def run_app() -> None:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            env=strip_pyinstaller_env(),
         )
     else:
         webbrowser.open(server.app_url)

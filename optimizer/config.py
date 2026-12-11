@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
-import sys
+
+from .runtime import APP_DIR, packaged_root
 
 
 @dataclass
@@ -18,9 +19,7 @@ class AppConfig:
 
 
 def _default_base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent.parent
+    return packaged_root() or APP_DIR
 
 
 def _fallback_config_path() -> Path:
@@ -44,7 +43,7 @@ class ConfigStore:
             self.path = config_path
         else:
             base_dir = _default_base_dir()
-            if getattr(sys, "frozen", False) and _is_installed_dir(base_dir):
+            if packaged_root() and _is_installed_dir(base_dir):
                 self.path = _fallback_config_path()
             else:
                 self.path = base_dir / "config.json"

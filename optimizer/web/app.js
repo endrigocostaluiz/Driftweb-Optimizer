@@ -6,6 +6,41 @@
     "Limpeza": "limpeza",
     "Rede": "rede",
     "Sistema e Disco": "sistema",
+    "Desenvolvedor": "dev",
+    "Saúde do PC": "saude",
+  };
+
+  const HEALTH_CATEGORY = "Saúde do PC";
+  // Read-only reports: they have nothing to switch on, so they are not tasks
+  const HEALTH_ITEMS = [
+    {
+      id: "disk_health",
+      title: "Saúde do SSD e HD",
+      desc: "Mostra o estado que o Windows informa para cada disco.",
+      path: "/api/health/disks",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>`,
+    },
+    {
+      id: "boot_time",
+      title: "Tempo de Inicialização",
+      desc: "Mostra quanto o Windows demora a ligar e o que mais atrasa.",
+      path: "/api/health/boot",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`,
+    },
+  ];
+  // Why a module has nothing to do on this PC: [text, css class]
+  const MISSING_NOTES = {
+    windows_old: ["✓ Sem instalação antiga", "is-ok"],
+    reduce_hibernation: ["Hibernação desligada"],
+    old_drivers: ["✓ Nenhum driver antigo", "is-ok"],
+    npm_cache: ["npm não encontrado"],
+    pip_cache: ["pip não encontrado"],
+    nuget_cache: ["NuGet não encontrado"],
+    gradle_cache: ["Gradle não encontrado"],
+  };
+  const COUNT_UNITS = {
+    registry_cleanup: { found: "entradas órfãs", clean: "✓ Nenhum erro", plural: "entradas", done: "removidas" },
+    windows_suggestions: { found: "ajustes ligados", one: "ajuste ligado", clean: "✓ Já desligadas", plural: "ajustes", done: "desligados" },
   };
 
   const SCAN_SEARCH_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`;
@@ -29,6 +64,15 @@
     sfc_scan: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>`,
     defrag_optimize: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>`,
     registry_cleanup: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/><circle cx="12" cy="12" r="4"/></svg>`,
+    app_cache: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`,
+    windows_old: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>`,
+    reduce_hibernation: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>`,
+    old_drivers: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0z"/><line x1="12" y1="18" x2="12" y2="22"/></svg>`,
+    windows_suggestions: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M13.7 21a2 2 0 0 1-3.4 0"/><path d="M18.6 13A17 17 0 0 1 18 8M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h14M18 8a6 6 0 0 0-9.3-5"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`,
+    npm_cache: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
+    pip_cache: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`,
+    nuget_cache: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>`,
+    gradle_cache: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-3-3z"/></svg>`,
   };
 
   const state = {
@@ -51,7 +95,37 @@
     update: null,
     updateHideTimer: null,
     powerPlan: null,
+    comparison: null,
+    expanded: new Set(),
   };
+
+  const CATEGORY_INFO = {
+    limpeza: {
+      hint: "Libera espaço apagando arquivos descartáveis",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
+    },
+    rede: {
+      hint: "Resolve problemas de conexão com a internet",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`,
+    },
+    sistema: {
+      hint: "Repara o Windows e cuida do disco",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>`,
+    },
+    dev: {
+      hint: "Caches de ferramentas de programação detectadas",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
+    },
+    saude: {
+      hint: "Só consulta, não altera nada",
+      icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>`,
+    },
+  };
+
+  // Badges that carry no decision for the user stay out of the card
+  const NOISE_BADGES = new Set(["Seguro", "Rápido", "Libera espaço", "Espaço em C:"]);
+  const VISIBLE_STATUSES = new Set(["running", "scanning", "error", "cancelled", "skipped", "requires_admin"]);
+  const SLOW_TASKS = new Set(["dism_component_cleanup", "dism_restore", "sfc_scan", "defrag_optimize"]);
 
   const el = {
     appVersion: document.getElementById("appVersion"),
@@ -104,6 +178,8 @@
     progressPct: document.getElementById("progressPct"),
     statusPulse: document.getElementById("statusPulse"),
     statusText: document.getElementById("statusText"),
+    progressRow: document.getElementById("progressRow"),
+    taskElapsed: document.getElementById("taskElapsed"),
     btnToggleConsole: document.getElementById("btnToggleConsole"),
     consoleCount: document.getElementById("consoleCount"),
     consoleDrawer: document.getElementById("consoleDrawer"),
@@ -111,7 +187,10 @@
     consoleOutput: document.getElementById("consoleOutput"),
     btnCopyLog: document.getElementById("btnCopyLog"),
     btnClearLog: document.getElementById("btnClearLog"),
+    btnComparison: document.getElementById("btnComparison"),
+    startupSummary: document.getElementById("startupSummary"),
     modalBackdrop: document.getElementById("modalBackdrop"),
+    modalCard: document.querySelector(".modal-card"),
     modalIcon: document.getElementById("modalIcon"),
     modalTitle: document.getElementById("modalTitle"),
     modalSubtitle: document.getElementById("modalSubtitle"),
@@ -220,6 +299,9 @@
     const nearBottom =
       el.consoleOutput.scrollHeight - el.consoleOutput.scrollTop - el.consoleOutput.clientHeight < 36;
     node.textContent = formatCmdBar(pct, elapsed);
+    el.taskElapsed.textContent = SLOW_TASKS.has(act.id)
+      ? `${formatElapsed(elapsed)} • o Windows pode levar vários minutos aqui`
+      : formatElapsed(elapsed);
     if (nearBottom) {
       el.consoleOutput.scrollTop = el.consoleOutput.scrollHeight;
     }
@@ -242,6 +324,7 @@
   function renderActiveTaskUI() {
     const act = state.activeTask;
     const running = Boolean(act && state.busyMode === "running");
+    el.taskElapsed.hidden = !running;
     if (el.btnSkipTask) {
       el.btnSkipTask.hidden = !running;
       if (running && el.btnSkipTask.dataset.skippingFor !== act.id) {
@@ -357,6 +440,7 @@
     const busy = state.busyMode !== "idle";
     const pct = Math.max(0, Math.min(100, Number(rawPct) || 0));
     const visualPct = busy ? Math.max(6, pct) : pct;
+    el.progressRow.hidden = !busy;
     el.globalProgress.style.width = `${visualPct}%`;
     el.globalProgress.classList.toggle("is-busy", busy);
     el.progressPct.textContent = `${Math.round(pct)}%`;
@@ -370,7 +454,8 @@
     const isScanning = state.busyMode === "scanning";
 
     el.adminBadge.classList.toggle("is-admin", state.isAdmin);
-    el.adminBadgeText.textContent = state.isAdmin ? "Administrador" : "Modo Padrão";
+    el.adminBadgeText.textContent = "Administrador";
+    el.adminBadge.hidden = !state.isAdmin;
     el.btnElevate.hidden = state.isAdmin;
 
     el.gaugeCard.classList.toggle("is-scanning", isScanning);
@@ -403,7 +488,7 @@
 
     const enabledCount = state.tasks.filter((t) => t.enabled).length;
     el.btnRunCount.textContent = String(enabledCount);
-    el.activeSummary.textContent = `${enabledCount} de ${state.tasks.length} ativadas`;
+    el.activeSummary.textContent = `${enabledCount} de ${state.tasks.length} ligadas`;
 
     applyLiveProgress(state.progress);
     el.statusPulse.classList.toggle("is-busy", busy);
@@ -468,6 +553,7 @@
     el.lastCleanText.textContent = state.lastCleanAt
       ? `${state.lastCleanAt} • ${state.lastFreedFmt || "0 B"}`
       : "Ainda não executada";
+    el.btnComparison.hidden = !state.comparison;
   }
 
   function renderInsight() {
@@ -485,29 +571,12 @@
       return;
     }
 
-    if (snap.total_reclaimable_bytes > 0) {
-      el.insightBanner.hidden = false;
-      el.insightBanner.classList.remove("is-warn");
-      el.insightIcon.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>`;
-      el.insightText.innerHTML = `Encontramos <strong>${escapeHtml(snap.reclaimable_fmt)}</strong> em <strong>${snap.total_reclaimable_files}</strong> arquivos temporários prontos para limpeza segura.`;
-      return;
-    }
-
-    if (snap.in_use_bytes > 0) {
-      el.insightBanner.hidden = false;
-      el.insightBanner.classList.remove("is-warn");
-      el.insightIcon.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`;
-      el.insightText.innerHTML = `Limpeza em dia! <strong>${escapeHtml(snap.in_use_fmt || "0 B")}</strong> em caches/temporários seguem em uso por apps abertos.`;
-      return;
-    }
-
     el.insightBanner.hidden = true;
   }
 
   function formatScanMetric(task) {
-    if (task.live_progress) {
-      return { text: task.live_progress, cls: "" };
-    }
+    const note = (sub, cls = "is-muted") => ({ value: "", sub, cls });
+    if (task.live_progress) return note(task.live_progress, "");
     if (task.detail) {
       const cls =
         task.status_key === "error"
@@ -517,36 +586,36 @@
             : task.status_key === "done"
               ? "is-ok"
               : "is-muted";
-      return { text: task.detail, cls };
+      return note(task.detail, cls);
     }
     if (!task.is_analyzable) {
-      return { text: task.scan ? "Pronto para executar" : "Verificação sob demanda", cls: "is-muted" };
+      return note(task.scan ? "Pronto para executar" : "Executa na hora da otimização");
     }
-    if (!task.scan) {
-      return { text: "Aguardando análise", cls: "" };
+    if (!task.scan) return note("Aguardando análise");
+    if (!task.scan.exists) return note(...(MISSING_NOTES[task.id] || ["Não existe neste PC"]));
+    const counted = COUNT_UNITS[task.id];
+    if (counted) {
+      return task.scan.file_count === 0
+        ? note(counted.clean, "is-ok")
+        : {
+            value: String(task.scan.file_count),
+            sub: task.scan.file_count === 1 && counted.one ? counted.one : counted.found,
+            cls: "is-warn",
+          };
     }
-    if (!task.scan.exists) {
-      return { text: "Pasta não presente neste PC", cls: "is-muted" };
-    }
-    if (task.id === "registry_cleanup") {
-      if (task.scan.file_count === 0) {
-        return { text: "Nenhum erro encontrado", cls: "is-ok" };
-      }
-      return {
-        text: `${task.scan.file_count} entradas órfãs encontradas`,
-        cls: "is-warn",
-      };
+    if (task.id === "reduce_hibernation") {
+      return task.scan.file_count === 0
+        ? note("✓ Já reduzido", "is-ok")
+        : { value: `~${task.scan.total_fmt}`, sub: "estimativa", cls: "is-warn" };
     }
     if (task.scan.file_count === 0) {
-      return {
-        text: task.id === "recycle_bin" ? "Lixeira vazia" : "0 B • Pasta limpa",
-        cls: "is-ok",
-      };
+      return note(task.id === "recycle_bin" ? "✓ Lixeira vazia" : "✓ Já está limpo", "is-ok");
     }
     const large = task.scan.total_bytes > 100 * 1024 * 1024;
-    const unitLabel = task.id === "recycle_bin" ? "itens" : "arquivos";
+    const unit = task.id === "recycle_bin" ? "itens" : task.id === "old_drivers" ? "pacotes" : "arquivos";
     return {
-      text: `${task.scan.total_fmt} • ${task.scan.file_count} ${unitLabel}`,
+      value: task.scan.total_fmt,
+      sub: `${task.scan.file_count} ${unit}`,
       cls: large ? "is-warn" : "",
     };
   }
@@ -555,76 +624,121 @@
     const metric = formatScanMetric(t);
     const catKey = CATEGORY_KEYS[t.category] || "sistema";
     const isSpinning = t.status_key === "running" || t.status_key === "scanning";
-    const adminBadge = t.requires_admin ? `<span class="badge badge--muted">Admin</span>` : "";
+    const expanded = state.expanded.has(t.id);
+    const tags = [];
+    if (!NOISE_BADGES.has(t.badge_text)) {
+      tags.push(`<span class="badge badge--${escapeHtml(t.badge_tone)}">${escapeHtml(t.badge_text)}</span>`);
+    }
+    if (t.requires_admin && !state.isAdmin && t.status_key !== "requires_admin") {
+      tags.push(`<span class="badge badge--muted" title="Precisa executar como Administrador">Admin</span>`);
+    }
+    const status = VISIBLE_STATUSES.has(t.status_key)
+      ? `<span class="status-pill status-pill--${t.status_key}">${isSpinning ? `<span class="spinner-dot"></span>` : ""}<span>${escapeHtml(t.status)}</span></span>`
+      : "";
     return `
-      <article class="module-card ${t.enabled ? "is-enabled" : ""} ${t.status_key === "running" ? "is-running" : ""} ${t.status_key === "scanning" ? "is-scanning" : ""}" data-task-id="${t.id}" data-cat="${catKey}">
+      <article class="module-card ${t.enabled ? "is-enabled" : "is-disabled"} ${t.status_key === "running" ? "is-running" : ""}" data-task-id="${t.id}">
         <div class="module-head">
           <div class="module-icon">${ICONS[t.id] || ICONS.defrag_optimize}</div>
           <div class="module-title-block">
-            <div class="module-title-row">
-              <span class="module-title">${escapeHtml(t.title)}</span>
-              <span class="badge badge--${escapeHtml(t.badge_tone)}">${escapeHtml(t.badge_text)}</span>
-              ${adminBadge}
-            </div>
+            <div class="module-title-row"><span class="module-title">${escapeHtml(t.title)}</span>${tags.join("")}</div>
+            <p class="module-desc">${escapeHtml(t.benefit || t.description)}</p>
           </div>
-          <label class="switch-wrap ${t.enabled ? "is-on" : ""}" title="${t.enabled ? "Ligado" : "Desligado"}">
-            <span class="switch-state-text">${t.enabled ? "Ligado" : "Desligado"}</span>
-            <input class="switch-input" type="checkbox" data-toggle-id="${t.id}" ${t.enabled ? "checked" : ""} ${busy ? "disabled" : ""} />
+          <div class="module-side">
+            ${status}
+            <div class="module-metric ${metric.cls}" data-metric-for="${t.id}">${
+              metric.value ? `<strong>${escapeHtml(metric.value)}</strong>` : ""
+            }<span>${escapeHtml(metric.sub)}</span></div>
+            ${
+              t.scan?.can_revert
+                ? `<button class="btn-mini" type="button" data-revert-id="${t.id}" ${busy ? "disabled" : ""}>Desfazer</button>`
+                : ""
+            }
+          </div>
+          <button class="btn-details" type="button" data-details-id="${t.id}" aria-expanded="${expanded}" title="Detalhes" aria-label="Detalhes de ${escapeHtml(t.title)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></button>
+          <label class="switch-wrap" title="${t.enabled ? "Ligado" : "Desligado"}">
+            <input class="switch-input" type="checkbox" aria-label="${escapeHtml(t.title)}" data-toggle-id="${t.id}" ${t.enabled ? "checked" : ""} ${busy ? "disabled" : ""} />
             <span class="switch-track"><span class="switch-thumb"></span></span>
           </label>
         </div>
-        <p class="module-desc">${escapeHtml(t.description)}</p>
         ${
-          t.benefit
-            ? `<div class="module-benefit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg><span><span class="benefit-label">O que melhora:</span> ${escapeHtml(t.benefit)}</span></div>`
+          expanded
+            ? `<div class="module-details"><p>${escapeHtml(t.description)}</p><code class="cmd-chip">${escapeHtml(t.command_hint)}</code></div>`
             : ""
         }
-        <div class="module-footer">
-          <div class="module-meta">
-            <code class="cmd-chip" title="${escapeHtml(t.command_hint)}">${escapeHtml(t.command_hint)}</code>
-            <span class="metric-chip ${metric.cls}" data-metric-for="${t.id}">${escapeHtml(metric.text)}</span>
-          </div>
-          <span class="status-pill status-pill--${t.status_key}">
-            ${isSpinning ? `<span class="spinner-dot"></span>` : ""}
-            <span>${escapeHtml(t.status)}</span>
-          </span>
-        </div>
       </article>
     `;
   }
 
+  function buildHealthGroupHtml() {
+    const info = CATEGORY_INFO.saude;
+    const rows = HEALTH_ITEMS.map(
+      (item) => `<article class="module-card">
+        <div class="module-head">
+          <div class="module-icon">${item.icon}</div>
+          <div class="module-title-block">
+            <div class="module-title-row"><span class="module-title">${item.title}</span></div>
+            <p class="module-desc">${item.desc}</p>
+          </div>
+          <button class="btn-mini btn-mini--accent" type="button" data-health-id="${item.id}">Verificar</button>
+        </div>
+      </article>`
+    );
+    return `<section class="group" data-cat="saude">
+      <header class="group-head"><span class="group-icon">${info.icon}</span><h2 class="group-name">${HEALTH_CATEGORY}</h2><span class="group-hint">${info.hint}</span></header>
+      ${rows.join("")}
+    </section>`;
+  }
+
+  function categoryTotal(category) {
+    const bytes = state.tasks
+      .filter((t) => t.category === category && !COUNT_UNITS[t.id] && t.scan)
+      .reduce((sum, t) => sum + (t.scan.total_bytes || 0), 0);
+    return bytes > 0 ? formatBytes(bytes) : "";
+  }
+
+  function formatBytes(bytes) {
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let value = Math.max(0, bytes);
+    let idx = 0;
+    while (value >= 1024 && idx < units.length - 1) {
+      value /= 1024;
+      idx += 1;
+    }
+    if (idx === 0) return `${Math.round(value)} B`;
+    return `${value.toFixed(idx >= 3 ? 2 : 1).replace(".", ",")} ${units[idx]}`;
+  }
+
   function renderModules() {
-    const countMap = { Limpeza: 0, Rede: 0, "Sistema e Disco": 0 };
-    state.tasks.forEach((t) => {
-      if (countMap[t.category] !== undefined) countMap[t.category] += 1;
-    });
+    const countOf = (category) => state.tasks.filter((t) => t.category === category).length;
     document.getElementById("countAll").textContent = String(state.tasks.length);
-    document.getElementById("countLimpeza").textContent = String(countMap.Limpeza);
-    document.getElementById("countRede").textContent = String(countMap.Rede);
-    document.getElementById("countSistema").textContent = String(countMap["Sistema e Disco"]);
+    document.getElementById("countLimpeza").textContent = String(countOf("Limpeza"));
+    document.getElementById("countRede").textContent = String(countOf("Rede"));
+    document.getElementById("countSistema").textContent = String(countOf("Sistema e Disco"));
+    document.getElementById("countDev").textContent = String(countOf("Desenvolvedor"));
+    document.getElementById("countSaude").textContent = String(HEALTH_ITEMS.length);
 
     const visible = state.tasks.filter(
       (t) => state.activeFilter === "ALL" || t.category === state.activeFilter
     );
 
     const busy = state.busyMode !== "idle";
-    const showDividers = state.activeFilter === "ALL";
-    let lastCategory = "";
-    const parts = [];
-
-    visible.forEach((t) => {
-      if (showDividers && t.category !== lastCategory) {
-        lastCategory = t.category;
-        const grpCount = countMap[t.category] || 0;
-        const catKey = CATEGORY_KEYS[t.category] || "sistema";
-        parts.push(
-          `<div class="group-divider" data-cat="${catKey}"><span class="group-dot"></span><span>${escapeHtml(t.category)}</span><span class="group-count">${grpCount}</span></div>`
-        );
-      }
-      parts.push(buildCardHtml(t, busy));
+    const categories = [...new Set(visible.map((t) => t.category))];
+    const groups = categories.map((category) => {
+      const catKey = CATEGORY_KEYS[category] || "sistema";
+      const info = CATEGORY_INFO[catKey];
+      const total = categoryTotal(category);
+      const rows = visible.filter((t) => t.category === category).map((t) => buildCardHtml(t, busy));
+      return `<section class="group" data-cat="${catKey}">
+          <header class="group-head"><span class="group-icon">${info.icon}</span><h2 class="group-name">${escapeHtml(category)}</h2><span class="group-hint">${info.hint}</span>${
+            total ? `<span class="group-total">${total} para liberar</span>` : ""
+          }</header>
+          ${rows.join("")}
+        </section>`;
     });
-
-    el.modulesList.innerHTML = parts.join("");
+    if (state.activeFilter === "ALL" || state.activeFilter === HEALTH_CATEGORY) {
+      groups.push(buildHealthGroupHtml());
+    }
+    el.modulesList.innerHTML = groups.join("");
     requestAnimationFrame(positionTabGlider);
   }
 
@@ -661,7 +775,8 @@
     el.consoleOutput.scrollTop = el.consoleOutput.scrollHeight;
   }
 
-  function showModal({ title, subtitle, bodyHtml, tone = "info", actions = [] }) {
+  function showModal({ title, subtitle, bodyHtml, tone = "info", actions = [], wide = false }) {
+    el.modalCard.classList.toggle("is-wide", wide);
     el.modalTitle.textContent = title;
     el.modalSubtitle.textContent = subtitle || "";
     el.modalBody.innerHTML = bodyHtml;
@@ -688,6 +803,116 @@
 
   function closeModal() {
     el.modalBackdrop.hidden = true;
+  }
+
+  function comparisonStat(label, before, after, delta, good) {
+    return `<div class="cmp-stat">
+      <span class="cmp-stat-label">${label}</span>
+      <div class="cmp-stat-pair">
+        <div><small>Antes</small><span>${before}</span></div>
+        <span class="cmp-arrow">→</span>
+        <div><small>Depois</small><strong>${after}</strong></div>
+      </div>
+      <span class="cmp-delta ${good ? "is-good" : ""}">${delta}</span>
+    </div>`;
+  }
+
+  function comparisonRow(item) {
+    const catKey = CATEGORY_KEYS[item.category] || "sistema";
+    const name = `<th scope="row" data-cat="${catKey}" title="${escapeHtml(item.detail || item.status)}">${escapeHtml(item.title)}</th>`;
+    if (item.count_only) {
+      const unit = COUNT_UNITS[item.id] || COUNT_UNITS.registry_cleanup;
+      const removed = item.before_files - item.after_files;
+      return `<tr>${name}<td>${item.before_files} ${unit.plural}</td><td>${item.after_files} ${unit.plural}</td><td class="${removed > 0 ? "is-good" : ""}">${removed > 0 ? `${removed} ${unit.done}` : "—"}</td></tr>`;
+    }
+    const freed = item.before_bytes - item.after_bytes;
+    return `<tr>${name}<td>${escapeHtml(item.before_fmt)}</td><td>${escapeHtml(item.after_fmt)}</td><td class="${freed > 0 ? "is-good" : ""}">${freed > 0 ? formatBytes(freed) : "—"}</td></tr>`;
+  }
+
+  function buildComparisonHtml(cmp) {
+    const { reclaimable, disk_free: disk, health } = cmp;
+    const oneMb = 1024 * 1024;
+    const healthDelta = health.after - health.before;
+    const measured = cmp.items
+      .filter((i) => i.measurable)
+      .sort((a, b) => b.before_bytes - a.before_bytes);
+    const others = cmp.items.filter((i) => !i.measurable);
+
+    let hero = "";
+    if (measured.some((i) => !i.count_only)) {
+      const max = Math.max(1, reclaimable.before_bytes, reclaimable.after_bytes);
+      const bar = (label, bytes, text, cls) => `<div class="cmp-hero-row">
+          <span class="cmp-hero-label">${label}</span>
+          <span class="cmp-hero-track"><span class="cmp-hero-bar ${cls}" style="width:${bytes > 0 ? Math.max(1.5, (bytes / max) * 100) : 0}%"></span></span>
+          <strong>${escapeHtml(text)}</strong>
+        </div>`;
+      hero = `<div class="cmp-hero">
+        <div class="cmp-hero-title">${
+          reclaimable.delta_bytes < 0
+            ? `Você liberou <strong>${escapeHtml(reclaimable.delta_fmt)}</strong>`
+            : "Não houve espaço a liberar"
+        }</div>
+        <div class="cmp-hero-sub">Espaço ocupado pelos módulos executados</div>
+        ${bar("Antes", reclaimable.before_bytes, reclaimable.before_fmt, "is-before")}
+        ${bar("Depois", reclaimable.after_bytes, reclaimable.after_fmt, "is-after")}
+      </div>`;
+    }
+
+    const stats = `<div class="cmp-stats">
+      ${comparisonStat(
+        "Espaço livre no disco C:",
+        escapeHtml(disk.before_fmt),
+        escapeHtml(disk.after_fmt),
+        Math.abs(disk.delta_bytes) < oneMb
+          ? "sem mudança"
+          : `${disk.delta_bytes > 0 ? "+" : "−"}${escapeHtml(disk.delta_fmt)}`,
+        disk.delta_bytes >= oneMb
+      )}
+      ${comparisonStat(
+        "Saúde do PC (0 a 100)",
+        String(health.before),
+        String(health.after),
+        healthDelta === 0 ? "sem mudança" : `${healthDelta > 0 ? "+" : ""}${healthDelta} pontos`,
+        healthDelta > 0
+      )}
+    </div>`;
+
+    const table = measured.length
+      ? `<table class="cmp-table">
+           <thead><tr><th scope="col">Módulo</th><th scope="col">Antes</th><th scope="col">Depois</th><th scope="col">Liberado</th></tr></thead>
+           <tbody>${measured.map(comparisonRow).join("")}</tbody>
+         </table>
+         ${measured.some((i) => i.after_bytes > 0) ? `<p class="cmp-note">O que sobrou em "Depois" costuma estar em uso por programas abertos.</p>` : ""}`
+      : "";
+
+    const extra = others.length
+      ? `<div class="cmp-section">Ajustes sem tamanho a medir</div>
+         <div class="cmp-others">${others
+           .map(
+             (i) =>
+               `<span class="status-pill status-pill--${i.status_key}" title="${escapeHtml(i.detail)}">${escapeHtml(i.title)}: ${escapeHtml(i.status)}</span>`
+           )
+           .join("")}</div>`
+      : "";
+
+    return `${hero}${stats}${table}${extra}`;
+  }
+
+  function openComparisonModal(summary = null) {
+    const cmp = state.comparison;
+    const rebootNote = summary?.needs_reboot
+      ? summary.skipped_count > 0
+        ? `<div class="modal-list"><strong>Aviso:</strong> etapas de reparo do Windows foram adiadas por reinício pendente e as demais seguiram normalmente. Reinicie o computador para concluir.</div>`
+        : `<div class="modal-list"><strong>Aviso:</strong> ajustes de sistema/rede exigem reinicialização. Reinicie o computador para concluir.</div>`
+      : "";
+    showModal({
+      title: summary ? "Otimização concluída" : "Antes e depois",
+      subtitle: cmp ? `Última execução em ${cmp.finished_at}` : "Resumo da execução",
+      tone: summary && summary.err_count > 0 ? "warn" : "ok",
+      bodyHtml: `${summary ? `<p>${escapeHtml(summary.text)}</p>` : ""}${rebootNote}${cmp ? buildComparisonHtml(cmp) : ""}`,
+      actions: [{ label: "Fechar", variant: "btn-primary" }],
+      wide: Boolean(cmp),
+    });
   }
 
   function handleScanClick() {
@@ -840,15 +1065,65 @@
     el.consoleDrawer.hidden = !open;
   }
 
-  // Cursor spotlight tracking across frosted cards
+  function healthBody(id, data) {
+    if (!data.ok) return `<p>${escapeHtml(data.message)}</p>`;
+    const row = (name, sub, value, cls = "") =>
+      `<div class="ram-proc-row"><div><span class="ram-proc-name">${escapeHtml(name)}</span><span class="ram-proc-sub">${escapeHtml(sub)}</span></div><span class="ram-proc-mem ${cls}">${escapeHtml(value)}</span></div>`;
+    if (id === "disk_health") {
+      return `<div class="ram-proc-list">${data.disks
+        .map((d) => row(d.name, `${d.media} • ${d.size}`, d.status, `is-${d.tone}`))
+        .join("")}</div>`;
+    }
+    const boots = data.boots.map((b) => row(b.date, "", `${b.seconds} s`)).join("");
+    const delays = data.delays.length
+      ? `<div class="cmp-section">O que mais atrasou</div><div class="ram-proc-list">${data.delays
+          .map((d) => row(d.name, d.kind, `+${String(d.seconds).replace(".", ",")} s`))
+          .join("")}</div>`
+      : "";
+    return `<div class="cmp-section">Últimas inicializações</div><div class="ram-proc-list">${boots}</div>${delays}`;
+  }
+
+  async function openHealthModal(id) {
+    const item = HEALTH_ITEMS.find((h) => h.id === id);
+    if (!item) return;
+    showModal({
+      title: item.title,
+      subtitle: item.desc,
+      bodyHtml: "<p>Consultando o Windows...</p>",
+      actions: [{ label: "Fechar", variant: "btn-primary" }],
+    });
+    try {
+      el.modalBody.innerHTML = healthBody(id, await api(item.path));
+    } catch (err) {
+      el.modalBody.innerHTML = `<p>Erro ao consultar: ${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  async function revertTask(id, button) {
+    button.disabled = true;
+    const res = await api("/api/revert", "POST", { task_id: id }).catch(() => ({ ok: false }));
+    if (res.ok) return;
+    button.disabled = false;
+    showModal({
+      title: "Não foi possível desfazer",
+      subtitle: "",
+      tone: "warn",
+      bodyHtml: `<p>${
+        res.reason === "requires_admin"
+          ? "Execute como Administrador para desfazer este ajuste."
+          : "Veja o Console para detalhes."
+      }</p>`,
+      actions: [{ label: "OK", variant: "btn-secondary" }],
+    });
+  }
+
+  // Cursor spotlight across module rows
   el.modulesList.addEventListener("mousemove", (ev) => {
-    const target = ev.target;
-    if (!(target instanceof Element)) return;
-    const card = target.closest(".module-card");
-    if (!(card instanceof HTMLElement)) return;
-    const rect = card.getBoundingClientRect();
-    card.style.setProperty("--mx", `${ev.clientX - rect.left}px`);
-    card.style.setProperty("--my", `${ev.clientY - rect.top}px`);
+    const row = ev.target instanceof Element ? ev.target.closest(".module-card") : null;
+    if (!(row instanceof HTMLElement)) return;
+    const rect = row.getBoundingClientRect();
+    row.style.setProperty("--mx", `${ev.clientX - rect.left}px`);
+    row.style.setProperty("--my", `${ev.clientY - rect.top}px`);
   });
 
   async function openTopRamModal() {
@@ -905,6 +1180,7 @@
     });
 
     function paintStartupApps(apps) {
+      renderStartupSummary(apps);
       if (!apps.length) {
         el.modalBody.innerHTML = `<p>Nenhum aplicativo configurado em HKCU\\Run para este usuário.</p>`;
         return;
@@ -948,8 +1224,34 @@
     }
   }
 
+  function renderStartupSummary(apps) {
+    const active = apps.filter((a) => a.enabled).length;
+    el.startupSummary.textContent = apps.length
+      ? `${active} de ${apps.length} programas ativos`
+      : "Nenhum programa configurado";
+  }
+
   // Event Bindings
   el.btnScan.addEventListener("click", handleScanClick);
+  el.btnComparison.addEventListener("click", () => openComparisonModal());
+  el.modulesList.addEventListener("click", (ev) => {
+    const target = ev.target instanceof Element ? ev.target : null;
+    const health = target?.closest("[data-health-id]");
+    if (health) {
+      openHealthModal(health.getAttribute("data-health-id"));
+      return;
+    }
+    const revert = target?.closest("[data-revert-id]");
+    if (revert) {
+      revertTask(revert.getAttribute("data-revert-id"), revert);
+      return;
+    }
+    const btn = target?.closest("[data-details-id]");
+    if (!btn) return;
+    const id = btn.getAttribute("data-details-id");
+    if (!state.expanded.delete(id)) state.expanded.add(id);
+    renderModules();
+  });
   el.btnRun.addEventListener("click", handleRunClick);
   if (el.ramStatCard) {
     el.ramStatCard.addEventListener("click", openTopRamModal);
@@ -1187,6 +1489,7 @@
         task.status = data.status;
         task.status_key = data.status_key;
         task.live_progress = "";
+        if ("detail" in data) task.detail = data.detail;
       }
       if (typeof data.progress === "number") state.progress = data.progress;
       renderHeaderAndBusy();
@@ -1285,23 +1588,10 @@
       state.statusMessage = data.status_message || state.statusMessage;
       state.lastCleanAt = data.last_clean_at || state.lastCleanAt;
       state.lastFreedFmt = data.last_freed_fmt || state.lastFreedFmt;
+      state.comparison = data.comparison || null;
       renderAll();
 
-      if (data.summary) {
-        const s = data.summary;
-        const rebootNote = s.needs_reboot
-          ? s.skipped_count > 0
-            ? `<div class="modal-list"><strong>Aviso:</strong> etapas de reparo do Windows foram adiadas por reinício pendente e as demais seguiram normalmente. Reinicie o computador para concluir.</div>`
-            : `<div class="modal-list"><strong>Aviso:</strong> ajustes de sistema/rede exigem reinicialização. Reinicie o computador para concluir.</div>`
-          : "";
-        showModal({
-          title: "Otimização concluída",
-          subtitle: "Resumo da execução",
-          tone: s.err_count > 0 ? "warn" : "ok",
-          bodyHtml: `<p>${escapeHtml(s.text)}</p>${rebootNote}`,
-          actions: [{ label: "Concluir", variant: "btn-primary" }],
-        });
-      }
+      if (data.summary) openComparisonModal(data.summary);
     });
 
     es.addEventListener("snapshot", (ev) => {
@@ -1387,11 +1677,15 @@
     state.lastCleanAt = initial.last_clean_at || "";
     state.lastFreedFmt = initial.last_freed_fmt || "";
     state.logs = initial.logs || [];
+    state.comparison = initial.last_comparison || null;
     state.hasScannedOnce = Boolean(initial.has_session_scan);
     el.appVersion.textContent = `v${initial.app_version || "2.3.0"}`;
 
     renderAll();
     connectSSE();
+    api("/api/startup")
+      .then((data) => renderStartupSummary(Array.isArray(data.apps) ? data.apps : []))
+      .catch(() => {});
     if (state.busyMode === "idle" && !state.hasScannedOnce) {
       handleScanClick();
     }

@@ -7,16 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag da release (ex: v2.7.0)"
+        description: "Tag da release (ex: v2.8.0)"
         required: false
-        default: "v2.7.0"
+        default: "v2.8.0"
 
 permissions:
   contents: write
 
 jobs:
   release:
-    name: Build Driftweb Optimizer (Setup EXE + Portable ZIP + Standalone EXE)
+    name: Build Driftweb Optimizer (Setup EXE + Portable ZIP)
     runs-on: windows-latest
 
     steps:
@@ -31,36 +31,9 @@ jobs:
       - name: Run unit and integration tests
         run: python -m unittest discover -s tests -v
 
-      - name: Install PyInstaller
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install pyinstaller
-
-      - name: Build standalone Driftweb Optimizer.exe (--onefile)
+      - name: Build portable folder and zip (official Python embeddable package)
         shell: pwsh
-        run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --uac-admin `
-            --name "Driftweb Optimizer" `
-            --icon "assets\driftweb-optimizer.ico" `
-            --version-file "scripts\version_info.txt" `
-            --add-data "optimizer\web;optimizer\web" `
-            --add-data "assets\driftweb-optimizer.ico;assets" `
-            --add-data "assets\driftweb-optimizer.png;assets" `
-            "Driftweb Optimizer.pyw"
-
-      - name: Build portable Driftweb-Optimizer-Portable.zip (--onedir)
-        shell: pwsh
-        run: |
-          pyinstaller --noconfirm --clean --onedir --windowed --uac-admin `
-            --distpath "dist_portable" `
-            --name "Driftweb Optimizer" `
-            --icon "assets\driftweb-optimizer.ico" `
-            --version-file "scripts\version_info.txt" `
-            --add-data "optimizer\web;optimizer\web" `
-            --add-data "assets\driftweb-optimizer.ico;assets" `
-            --add-data "assets\driftweb-optimizer.png;assets" `
-            "Driftweb Optimizer.pyw"
-          Compress-Archive -Path "dist_portable\Driftweb Optimizer" -DestinationPath "dist\Driftweb-Optimizer-Portable.zip" -CompressionLevel Optimal -Force
+        run: .\scripts\build_portable.ps1 -Zip
 
       - name: Build Windows Installer (Inno Setup)
         shell: pwsh
@@ -107,7 +80,6 @@ jobs:
           path: |
             dist/Driftweb-Optimizer-Setup.exe
             dist/Driftweb-Optimizer-Portable.zip
-            dist/Driftweb Optimizer.exe
 
       - name: Submit signing request to SignPath
         if: steps.signpath_check.outputs.enabled == 'true'
@@ -131,8 +103,7 @@ jobs:
           }
           $expected = @(
             "Driftweb-Optimizer-Setup.exe",
-            "Driftweb-Optimizer-Portable.zip",
-            "Driftweb Optimizer.exe"
+            "Driftweb-Optimizer-Portable.zip"
           )
           $extractRoot = "dist_signed_extracted"
           Get-ChildItem -Path "dist_signed" -Filter "*.zip" -File | Where-Object {
@@ -157,8 +128,7 @@ jobs:
         run: |
           $items = @(
             (Get-Item "dist\Driftweb-Optimizer-Setup.exe"),
-            (Get-Item "dist\Driftweb-Optimizer-Portable.zip"),
-            (Get-Item "dist\Driftweb Optimizer.exe")
+            (Get-Item "dist\Driftweb-Optimizer-Portable.zip")
           )
           $lines = foreach ($item in $items) {
             $hash = (Get-FileHash $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -174,23 +144,25 @@ jobs:
           files: |
             dist/Driftweb-Optimizer-Setup.exe
             dist/Driftweb-Optimizer-Portable.zip
-            dist/Driftweb Optimizer.exe
             dist/SHA256SUMS.txt
           token: ${{ github.token }}
           body: |
             ## Driftweb Optimizer
 
-            Aplicativo desktop para **limpeza, análise e otimização do Windows 10/11**, com zero dependências externas em execução, interface moderna Midnight Slate Liquid Glass, 18 módulos individuais em grid de 2 colunas e limpeza segura do Registro com backup `.reg` automático.
+            Aplicativo desktop para **limpeza, análise e otimização do Windows 10/11**, com zero dependências externas em execução, interface moderna Midnight Slate Liquid Glass, 27 módulos individuais organizados por categoria e limpeza segura do Registro com backup `.reg` automático.
 
             ### Pacotes disponíveis
             - **`Driftweb-Optimizer-Setup.exe`** *(Recomendado — Instalador Nativo Windows)* — instala em `Program Files\Driftweb Optimizer`, cria atalhos no Menu Iniciar e Área de Trabalho, salva preferências em `%LOCALAPPDATA%\DriftwebOptimizer\config.json` e suporta **atualização nativa em 1 clique** pelo botão **Instalar Atualização**.
-            - **`Driftweb-Optimizer-Portable.zip`** *(Portátil `--onedir`)* — basta extrair a pasta e abrir `Driftweb Optimizer.exe`.
-            - **`Driftweb.Optimizer.exe`** *(Executável único `--onefile`)* — arquivo único sem instalação.
-            - **`SHA256SUMS.txt`** — hashes SHA-256 para verificação de integridade dos três pacotes.
+            - **`Driftweb-Optimizer-Portable.zip`** *(Portátil)* — extraia a pasta e abra `Driftweb Optimizer.exe` (interpretador oficial assinado pela Python Software Foundation).
+            - **`SHA256SUMS.txt`** — hashes SHA-256 para verificação de integridade dos pacotes.
 
             ### Principais destaques
-            - **18 módulos** em grid compacto de 2 colunas (**Limpeza (9)**, **Rede (4)** e **Sistema e Disco (5)**), incluindo **Cache de Navegadores** e **Otimização de Entrega e Miniaturas**
-            - **Plano de Energia**, **Aplicativos na Inicialização (`HKCU\Run`)** e **Top 5 consumidores de RAM** direto no painel
-            - **Auto-update automático via GitHub Releases** (tolerante ao scan do Windows Defender com validação `MZ` + `SHA-256` e rollback)
-            - Barra estilo **CMD (`0–100%`)** ao vivo no Console + botão **Pular etapa**, proteção de `_MEIPASS` e explicação transparente dos fatores do Score de Saúde
-            - Limpeza segura do Registro (`HKCU`) com backup `.reg` obrigatório antes de remover entradas órfãs
+            - **8 itens novos:** cache de aplicativos, instalação antiga do Windows, hibernação reduzida, drivers antigos, caches de desenvolvedor (npm, pip, NuGet, Gradle), desligar sugestões e anúncios, saúde dos discos e tempo de inicialização
+            - **27 módulos** por categoria: **Limpeza (13)**, **Rede (4)**, **Sistema e Disco (6)** e **Desenvolvedor (4)**, além da aba **Saúde do PC** (somente leitura)
+            - Itens opcionais vêm desligados, ficam fora do score de saúde e do perfil **Completa**; hibernação e sugestões têm botão **Desfazer**
+            - Interface redesenhada, mais clara e em lista, com painel **Antes e depois**
+            - Análise mais rápida em pastas grandes
+            - Novo empacotamento com o **Python embeddable oficial** no lugar do PyInstaller, para reduzir falsos positivos do antivírus
+            - **Plano de Energia**, **Aplicativos na Inicialização** e **Top 5 consumidores de RAM** no painel
+            - **Verificação de atualizações via GitHub Releases**, com instalação em 1 clique na versão instalada (validação `MZ` + `SHA-256`)
+            - Limpeza segura do Registro (`HKCU`) com backup `.reg` obrigatório

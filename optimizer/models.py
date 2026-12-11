@@ -10,6 +10,7 @@ class TaskCategory(str, Enum):
     LIMPEZA = "Limpeza"
     REDE = "Rede"
     SISTEMA = "Sistema e Disco"
+    DESENVOLVEDOR = "Desenvolvedor"
 
 
 class TaskStatus(str, Enum):
@@ -47,6 +48,9 @@ class OptimizationTask:
     is_analyzable: bool = False
     requires_reboot: bool = False
     is_disruptive: bool = False
+    # Opt-in modules stay out of the health score, the recoverable total and the full preset.
+    opt_in: bool = False
+    revertible: bool = False
 
 
 @dataclass(slots=True)

@@ -18,7 +18,10 @@ from urllib.request import Request, urlopen
 import winreg
 
 from optimizer.app import find_app_browser, maybe_elevate_on_startup
+from optimizer import driver_store, tweaks
 from optimizer.config import AppConfig, ConfigStore
+from optimizer.driver_store import DriverPackage, find_obsolete, parse_pnputil_drivers
+from optimizer.health import parse_boot_events, parse_disks
 from optimizer.controller import OptimizerController, classify_log_level, parse_cli_percent
 from optimizer.models import OptimizationTask, ScanMetrics, TaskCategory, TaskResult, TaskStatus
 from optimizer.registry_cleaner import (
@@ -40,9 +43,9 @@ from optimizer.system_info import (
     query_recycle_bin,
     relaunch_as_admin,
     scan_directories,
-    strip_pyinstaller_env,
 )
 from optimizer.tasks import (
+    is_component_cleanup_needed,
     TaskRegistry,
     TaskRunner,
     _get_browser_cache_dirs,
@@ -54,15 +57,12 @@ from optimizer.tasks import (
 )
 from optimizer.updater import (
     ReleaseInfo,
-    build_updater_ps1,
-    can_self_update,
     check_for_update,
     download_installer_update,
     download_update,
     is_installed_app,
     is_newer_version,
     launch_installer_update,
-    launch_replace_and_restart,
     parse_expected_sha256,
     parse_version,
     select_installer_asset,
@@ -103,10 +103,10 @@ class TestConfigStore(unittest.TestCase):
             self.assertTrue(reloaded.toggles["sfc_scan"])
             self.assertEqual(reloaded.last_freed_bytes, 2048)
 
-    def test_frozen_config_resolves_next_to_executable(self) -> None:
+    def test_packaged_config_resolves_next_to_executable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fake_exe = Path(tmp) / "Driftweb Optimizer.exe"
-            with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", str(fake_exe)):
+            with patch("optimizer.config.packaged_root", return_value=Path(tmp).resolve()):
                 store = ConfigStore()
                 self.assertEqual(store.path, Path(tmp).resolve() / "config.json")
 
@@ -199,9 +199,9 @@ class TestDecodingAndHealth(unittest.TestCase):
         self.assertEqual(factors[1], "RAM (84%): -8")
         self.assertEqual(factors[2], "Reinício pendente: -10")
 
-    def test_registry_contains_all_sixteen_tasks_with_benefits(self) -> None:
+    def test_registry_contains_all_tasks_with_benefits(self) -> None:
         tasks = TaskRegistry.get_tasks()
-        self.assertEqual(len(tasks), 18)
+        self.assertEqual(len(tasks), 27)
         ids = {t.id for t in tasks}
         self.assertEqual(
             ids,
@@ -224,6 +224,15 @@ class TestDecodingAndHealth(unittest.TestCase):
                 "sfc_scan",
                 "defrag_optimize",
                 "registry_cleanup",
+                "app_cache",
+                "windows_old",
+                "reduce_hibernation",
+                "old_drivers",
+                "windows_suggestions",
+                "npm_cache",
+                "pip_cache",
+                "nuget_cache",
+                "gradle_cache",
             },
         )
         for task in tasks:
@@ -364,7 +373,7 @@ class TestControllerAndServer(unittest.TestCase):
                 with urlopen(req_state) as resp:
                     self.assertEqual(resp.status, 200)
                     state_data = json.loads(resp.read().decode("utf-8"))
-                    self.assertEqual(len(state_data["tasks"]), 18)
+                    self.assertEqual(len(state_data["tasks"]), 27)
                     self.assertIn("power_plan", state_data)
                     self.assertFalse(state_data["has_session_scan"])
                     for task_item in state_data["tasks"]:
@@ -395,6 +404,7 @@ class TestControllerAndServer(unittest.TestCase):
                             "browser_cache",
                             "delivery_thumb_cache",
                             "flush_dns",
+                            "app_cache",
                         },
                     )
 
@@ -739,51 +749,24 @@ class TestUpdater(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
-    def test_build_updater_ps1_escapes_quotes_and_supports_rollback(self) -> None:
-        script = build_updater_ps1(
-            Path(r"C:\O'Reilly Tools\Driftweb Optimizer.exe"),
-            Path(r"C:\O'Reilly Tools\Driftweb Optimizer.exe.new"),
-            4321,
-            parent_pid=9999,
-        )
-        self.assertIn("O''Reilly Tools", script)
-        self.assertIn("$childPid = 4321", script)
-        self.assertIn("$parentPid = 9999", script)
-        self.assertIn("0x4D", script)
-        self.assertIn("0x5A", script)
-        self.assertIn("Move-Item -LiteralPath $targetExe -Destination $backupExe", script)
-        self.assertIn("Move-Item -LiteralPath $backupExe -Destination $targetExe", script)
-        self.assertIn("Start-Process -FilePath $targetExe -ArgumentList '--skip-update'", script)
-        self.assertIn("--skip-update", script)
-
-    def test_meipass_protected_from_temp_scan_and_clean(self) -> None:
+    def test_packaged_app_folder_protected_from_temp_scan_and_clean(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             temp_root = Path(tmp)
-            meipass_dir = temp_root / "_MEI999999"
-            meipass_dir.mkdir()
-            base_zip = meipass_dir / "base_library.zip"
-            base_zip.write_bytes(b"zipdata")
+            app_root = temp_root / "Driftweb Optimizer"
+            app_root.mkdir()
+            runtime_file = app_root / "python312.dll"
+            runtime_file.write_bytes(b"binary")
             junk_file = temp_root / "stale_cache.tmp"
             junk_file.write_bytes(b"12345")
-            ps_script = temp_root / "driftweb-update-1234.ps1"
-            ps_script.write_text("# updater", encoding="utf-8")
 
-            with patch.object(sys, "_MEIPASS", str(meipass_dir), create=True):
+            with patch("optimizer.system_info.packaged_root", return_value=app_root):
                 self.assertFalse(is_protected_runtime_path(temp_root))
-                self.assertTrue(is_protected_runtime_path(meipass_dir))
-                self.assertTrue(is_protected_runtime_path(base_zip))
-                self.assertTrue(is_protected_runtime_path(ps_script))
+                self.assertTrue(is_protected_runtime_path(runtime_file))
+                self.assertEqual(scan_directories([temp_root]).file_count, 1)
 
-                metrics = scan_directories([temp_root])
-                self.assertEqual(metrics.file_count, 1)
-                self.assertEqual(metrics.total_bytes, 5)
-
-                freed, deleted, skipped = clean_directory_contents(temp_root)
-                self.assertEqual(freed, 5)
-                self.assertEqual(deleted, 1)
-                self.assertGreaterEqual(skipped, 2)
-                self.assertTrue(base_zip.exists())
-                self.assertTrue(ps_script.exists())
+                freed, deleted, _skipped = clean_directory_contents(temp_root)
+                self.assertEqual((freed, deleted), (5, 1))
+                self.assertTrue(runtime_file.exists())
                 self.assertFalse(junk_file.exists())
 
     def test_run_command_streaming_timeout_and_progress_skip(self) -> None:
@@ -1009,18 +992,6 @@ class TestV26PerformanceFeatures(unittest.TestCase):
         with self.assertRaises(KeyError):
             set_startup_app_enabled("", True)
 
-    def test_can_self_update_distinguishes_onefile_and_onedir(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            exe = root / "Driftweb Optimizer.exe"
-            exe.write_bytes(b"MZ")
-            with patch.object(sys, "frozen", True, create=True), patch.object(
-                sys, "executable", str(exe)
-            ):
-                self.assertTrue(can_self_update())
-                (root / "_internal").mkdir()
-                self.assertFalse(can_self_update())
-
     def test_v26_http_endpoints(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ctrl = OptimizerController(config_store=ConfigStore(Path(tmp) / "cfg.json"))
@@ -1098,86 +1069,176 @@ class TestV262PendingRebootResilience(unittest.TestCase):
         self.assertEqual(results[1].status, TaskStatus.DONE)
 
 
-class TestPyInstallerEnvSanitization(unittest.TestCase):
-    def test_strip_pyinstaller_env_removes_pyi_and_meipass2(self) -> None:
-        raw = {
-            "PATH": "C:\\Windows\\System32",
-            "TEMP": "C:\\Temp",
-            "_PYI_PARENT_PROCESS_LEVEL": "1",
-            "_PYI_APPLICATION_HOME_DIR": "C:\\Temp\\_MEI123",
-            "_PYI_ARCHIVE_FILE": "C:\\Driftweb Optimizer.exe",
-            "_PYI_SPLASH_IPC": "1234",
-            "_PYI_CUSTOM": "abc",
-            "_MEIPASS2": "C:\\Temp\\_MEI123",
-        }
-        cleaned = strip_pyinstaller_env(raw)
-        self.assertEqual(cleaned, {"PATH": "C:\\Windows\\System32", "TEMP": "C:\\Temp"})
+class TestComponentStoreCheck(unittest.TestCase):
+    def test_cleanup_skipped_only_when_dism_says_no(self) -> None:
+        key = "Component Store Cleanup Recommended"
+        self.assertFalse(is_component_cleanup_needed([f"{key} : No"]))
+        self.assertTrue(is_component_cleanup_needed([f"{key} : Yes"]))
+        self.assertTrue(is_component_cleanup_needed(["Error: 740"]))
 
-    def test_build_updater_ps1_clears_pyi_env_before_relaunch(self) -> None:
-        script = build_updater_ps1(
-            current_exe=Path("C:\\App\\Driftweb Optimizer.exe"),
-            new_exe=Path("C:\\Temp\\Driftweb Optimizer.new.exe"),
-            current_pid=4242,
-        )
-        clear_idx = script.find("Env:_PYI_*")
-        meipass_idx = script.find("Env:_MEIPASS2")
-        launch_idx = script.find("Start-Process -FilePath $targetExe")
-        self.assertGreater(clear_idx, -1)
-        self.assertGreater(meipass_idx, clear_idx)
-        self.assertGreater(launch_idx, meipass_idx)
 
-    def test_launch_replace_and_restart_passes_sanitized_env(self) -> None:
-        captured: dict[str, object] = {}
+class TestElevation(unittest.TestCase):
+    def test_relaunch_as_admin_passes_entry_script(self) -> None:
+        calls: list[tuple] = []
 
-        def _fake_popen(*args, **kwargs):
-            captured["env"] = kwargs.get("env")
-            return None
-
-        fake_env = {
-            "PATH": os.environ.get("PATH", ""),
-            "_PYI_PARENT_PROCESS_LEVEL": "1",
-            "_PYI_APPLICATION_HOME_DIR": "C:\\Temp\\_MEI123",
-        }
-        ps_path: Path | None = None
-        try:
-            with patch.dict(os.environ, fake_env, clear=True), patch(
-                "optimizer.updater.subprocess.Popen", side_effect=_fake_popen
-            ):
-                ps_path = launch_replace_and_restart(
-                    current_exe=Path("C:\\App\\Driftweb Optimizer.exe"),
-                    new_exe=Path("C:\\Temp\\Driftweb Optimizer.new.exe"),
-                    current_pid=987654,
-                )
-            env_passed = captured.get("env")
-            self.assertIsInstance(env_passed, dict)
-            assert isinstance(env_passed, dict)
-            self.assertFalse(any(k.startswith("_PYI_") for k in env_passed))
-            self.assertNotIn("_MEIPASS2", env_passed)
-        finally:
-            if ps_path and ps_path.exists():
-                ps_path.unlink(missing_ok=True)
-
-    def test_relaunch_as_admin_hides_pyi_env_during_shellexecute(self) -> None:
-        seen_during_call: dict[str, str] = {}
-
-        def _fake_shellexecute(*_args):
-            seen_during_call.update(os.environ)
+        def _fake_shellexecute(*args):
+            calls.append(args)
             return 42
 
-        fake_env = {
-            "PATH": os.environ.get("PATH", ""),
-            "_PYI_PARENT_PROCESS_LEVEL": "1",
-            "_MEIPASS2": "C:\\Temp\\_MEI999",
-        }
-        with patch.dict(os.environ, fake_env, clear=True), patch(
-            "ctypes.windll.shell32.ShellExecuteW", side_effect=_fake_shellexecute
-        ):
+        with patch("ctypes.windll.shell32.ShellExecuteW", side_effect=_fake_shellexecute):
             ok = relaunch_as_admin(Path("C:\\App\\Driftweb Optimizer.pyw"), extra_args="--no-elevate")
-            self.assertTrue(ok)
-            self.assertEqual(os.environ.get("_PYI_PARENT_PROCESS_LEVEL"), "1")
-            self.assertEqual(os.environ.get("_MEIPASS2"), "C:\\Temp\\_MEI999")
-        self.assertNotIn("_PYI_PARENT_PROCESS_LEVEL", seen_during_call)
-        self.assertNotIn("_MEIPASS2", seen_during_call)
+
+        self.assertTrue(ok)
+        self.assertEqual(calls[0][1], "runas")
+        self.assertEqual(calls[0][3], '"C:\\App\\Driftweb Optimizer.pyw" --no-elevate')
+
+
+class TestBeforeAfterComparison(unittest.TestCase):
+    def test_run_ships_comparison_with_before_and_after_sizes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = OptimizerController(config_store=ConfigStore(Path(tmp) / "cfg.json"))
+            ctrl.apply_preset("none")
+            ctrl.set_toggle("nvidia_cache", True)
+            events = ctrl.subscribe()
+            cleaned = {"done": False}
+
+            def _fake_measure(task, cancel_event=None):
+                size = 0 if cleaned["done"] else 500
+                return ScanMetrics(exists=True, total_bytes=size, file_count=1 if size else 0)
+
+            def _fake_run(**kwargs):
+                cleaned["done"] = True
+                kwargs["on_all_done"](
+                    [TaskResult(task_id="nvidia_cache", status=TaskStatus.DONE, message="ok", freed_bytes=500)]
+                )
+
+            with patch.object(ctrl, "_measure_task", side_effect=_fake_measure), patch.object(
+                ctrl.runner, "run_selected", side_effect=_fake_run
+            ):
+                self.assertTrue(ctrl.start_run()["started"])
+                payload = None
+                while payload is None:
+                    name, data = events.get(timeout=10.0)
+                    if name == "run_done":
+                        payload = data
+
+            comparison = payload["comparison"]
+            self.assertEqual(comparison["reclaimable"]["before_bytes"], 500)
+            self.assertEqual(comparison["reclaimable"]["after_bytes"], 0)
+            self.assertEqual(comparison["items"][0]["id"], "nvidia_cache")
+            self.assertTrue(comparison["items"][0]["measurable"])
+            self.assertEqual(ctrl.get_state()["last_comparison"], comparison)
+            self.assertEqual(ctrl.get_state()["busy_mode"], "idle")
+
+
+class TestOptInModules(unittest.TestCase):
+    def test_full_preset_leaves_opt_in_modules_unticked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = OptimizerController(config_store=ConfigStore(Path(tmp) / "cfg.json"))
+            toggles = ctrl.apply_preset("full")["toggles"]
+            unticked = {task_id for task_id, enabled in toggles.items() if not enabled}
+            self.assertEqual(unticked, {t.id for t in ctrl.tasks if t.opt_in})
+            self.assertTrue(all(not t.default_enabled for t in ctrl.tasks if t.opt_in))
+
+    def test_only_superseded_drivers_not_in_use_are_obsolete(self) -> None:
+        def _block(published: str, version: str) -> str:
+            return (
+                f"Nome Publicado:     {published}\n"
+                "Nome Original:      demo.inf\n"
+                "Nome do Provedor:   Demo\n"
+                "GUID de Classe:     {4d36e97d-e325-11ce-bfc1-08002be10318}\n"
+                f"Versão do Driver:   09/30/2025 {version}\n"
+                "Atributos:          Universal\n"
+                "                    Attested\n"
+            )
+
+        text = "Utilitário PnP\n\n" + "\n".join(
+            _block(name, ver)
+            for name, ver in (("oem1.inf", "1.0.0.9"), ("oem2.inf", "1.0.0.10"), ("oem3.inf", "1.0.0.2"))
+        )
+        packages = parse_pnputil_drivers(text)
+        self.assertEqual(len(packages), 3)
+        obsolete = find_obsolete(packages, in_use={"oem3.inf"})
+        self.assertEqual([p.published for p in obsolete], ["oem1.inf"])
+
+    def test_driver_removal_never_forces_and_keeps_service_folders(self) -> None:
+        def _package(published: str, original: str) -> DriverPackage:
+            return DriverPackage(published, original, "demo", (), (1,), (2025, 1, 1))
+
+        free, served = _package("oem1.inf", "free.inf"), _package("oem2.inf", "served.inf")
+        with patch.object(driver_store, "_enumerate_output", return_value=""), patch.object(
+            driver_store, "find_obsolete", return_value=[free, served]
+        ), patch.object(driver_store, "installed_infs", return_value=set()), patch.object(
+            driver_store, "service_folders", return_value={"served.inf_amd64_x"}
+        ), patch.object(
+            driver_store,
+            "package_folders",
+            side_effect=lambda pkg: [Path("repo") / f"{pkg.original}_amd64_x"],
+        ):
+            found = driver_store.list_obsolete_drivers()
+        self.assertEqual([pkg.published for pkg, _ in found], ["oem1.inf"])
+
+        commands: list[list[str]] = []
+        task = next(t for t in TaskRegistry.get_tasks() if t.id == "old_drivers")
+        with patch("optimizer.tasks.list_obsolete_drivers", return_value=[(free, 100)]), patch(
+            "optimizer.tasks.run_command_streaming",
+            side_effect=lambda cmd, **_kwargs: commands.append(list(cmd)) or 0,
+        ):
+            result = TaskRunner()._execute_single(task, threading.Event(), lambda _line: None)
+        self.assertEqual(commands, [["pnputil", "/delete-driver", "oem1.inf"]])
+        self.assertEqual((result.status, result.freed_bytes), (TaskStatus.DONE, 100))
+
+    def test_revert_unticks_the_module(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = OptimizerController(config_store=ConfigStore(Path(tmp) / "cfg.json"))
+            ctrl.set_toggle("windows_suggestions", True)
+            with patch.object(ctrl.runner, "revert_task", return_value=True), patch.object(
+                ctrl, "_measure_task", return_value=ScanMetrics(exists=True, file_count=3)
+            ):
+                self.assertEqual(ctrl.revert_task("windows_suggestions"), {"ok": True})
+            self.assertFalse(ctrl.app_config.toggles["windows_suggestions"])
+            self.assertEqual(ctrl.get_state()["busy_mode"], "idle")
+            with self.assertRaises(KeyError):
+                ctrl.revert_task("user_temp")
+
+    def test_suggestions_backup_restores_previous_values(self) -> None:
+        values: dict[tuple[str, str], int] = {tweaks.SUGGESTION_VALUES[0]: 1}
+
+        def _read(subkey: str, name: str) -> int | None:
+            return values.get((subkey, name))
+
+        def _write(subkey: str, name: str, value: int | None) -> None:
+            if value is None:
+                values.pop((subkey, name), None)
+            else:
+                values[(subkey, name)] = value
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            tweaks, "_backup_path", return_value=Path(tmp) / "backup.json"
+        ), patch.object(tweaks, "_read_value", _read), patch.object(tweaks, "_write_value", _write):
+            self.assertEqual(tweaks.disable_suggestions(), len(tweaks.SUGGESTION_VALUES))
+            self.assertEqual(tweaks.pending_suggestions(), [])
+            self.assertTrue(tweaks.can_revert("windows_suggestions"))
+            self.assertTrue(tweaks.restore_suggestions())
+            self.assertEqual(values, {tweaks.SUGGESTION_VALUES[0]: 1})
+            self.assertFalse(tweaks.can_revert("windows_suggestions"))
+
+    def test_health_reports_parse_disk_and_boot_data(self) -> None:
+        disks = parse_disks('[{"FriendlyName":"SSD A","Media":"SSD","Health":"Warning","Size":1024}]')
+        self.assertEqual((disks[0]["tone"], disks[0]["size"]), ("warn", "1,0 KB"))
+
+        ns = "http://schemas.microsoft.com/win/2004/08/events/event"
+        xml = (
+            f"<Event xmlns='{ns}'><System><EventID>100</EventID>"
+            "<TimeCreated SystemTime='2026-12-10T08:00:00Z'/></System>"
+            "<EventData><Data Name='BootTime'>42000</Data></EventData></Event>"
+            f"<Event xmlns='{ns}'><System><EventID>101</EventID></System>"
+            "<EventData><Data Name='FriendlyName'>Demo App</Data>"
+            "<Data Name='DegradationTime'>3500</Data></EventData></Event>"
+        )
+        boots, delays = parse_boot_events(xml)
+        self.assertEqual(boots, [{"date": "10/12/2026", "seconds": 42}])
+        self.assertEqual(delays, [{"kind": "Programa", "name": "Demo App", "seconds": 3.5}])
 
 
 class TestSidebarLayoutCss(unittest.TestCase):
@@ -1205,9 +1266,7 @@ class TestNativeInstallerSupport(unittest.TestCase):
             fake_exe.write_bytes(b"MZ")
             (app_dir / "unins000.exe").write_bytes(b"MZ")
 
-            with patch.object(sys, "frozen", True, create=True), patch.object(
-                sys, "executable", str(fake_exe)
-            ), patch.dict(os.environ, {"LOCALAPPDATA": str(local_app)}):
+            with patch("optimizer.config.packaged_root", return_value=app_dir), patch.dict(os.environ, {"LOCALAPPDATA": str(local_app)}):
                 store = ConfigStore()
                 self.assertEqual(
                     store.path,
@@ -1219,9 +1278,7 @@ class TestNativeInstallerSupport(unittest.TestCase):
             root = Path(tmp)
             exe = root / "Driftweb Optimizer.exe"
             exe.write_bytes(b"MZ")
-            with patch.object(sys, "frozen", True, create=True), patch.object(
-                sys, "executable", str(exe)
-            ):
+            with patch("optimizer.updater.packaged_root", return_value=root):
                 self.assertFalse(is_installed_app())
                 (root / "unins000.exe").write_bytes(b"MZ")
                 self.assertTrue(is_installed_app())
@@ -1317,14 +1374,9 @@ class TestNativeInstallerSupport(unittest.TestCase):
 
                 def _fake_popen(cmd, **kwargs):
                     captured["cmd"] = cmd
-                    captured["env"] = kwargs.get("env")
                     return None
 
-                with patch.dict(
-                    os.environ,
-                    {"PATH": "C:\\Windows\\System32", "_PYI_PARENT_PROCESS_LEVEL": "1", "_MEIPASS2": "X"},
-                    clear=True,
-                ), patch("optimizer.updater.subprocess.Popen", side_effect=_fake_popen):
+                with patch("optimizer.updater.subprocess.Popen", side_effect=_fake_popen):
                     launch_installer_update(dest, silent=True)
 
                 cmd = captured["cmd"]
@@ -1333,10 +1385,6 @@ class TestNativeInstallerSupport(unittest.TestCase):
                 for flag in ("/SP-", "/SILENT", "/CLOSEAPPLICATIONS", "/NORESTART"):
                     self.assertIn(flag, cmd)
                 self.assertFalse(any("powershell" in str(part).lower() for part in cmd))
-                env_passed = captured["env"]
-                assert isinstance(env_passed, dict)
-                self.assertNotIn("_PYI_PARENT_PROCESS_LEVEL", env_passed)
-                self.assertNotIn("_MEIPASS2", env_passed)
         finally:
             srv.shutdown()
             srv.server_close()
